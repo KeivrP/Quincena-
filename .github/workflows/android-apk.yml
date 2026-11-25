@@ -10,6 +10,10 @@ on:
         description: 'Modo demo (datos simulados, sin backend)'
         type: boolean
         default: false
+      capturas:
+        description: 'Permitir capturas de pantalla (APK de pruebas; desmarcar para uno de usuarios)'
+        type: boolean
+        default: true
   push:
     branches: ['claude/**', 'feat/**']
 
@@ -20,6 +24,9 @@ jobs:
     env:
       EXPO_PUBLIC_USE_MOCK: ${{ (github.event_name == 'workflow_dispatch' && inputs.demo) && '1' || '0' }}
       EXPO_PUBLIC_API_BASE_URL: https://developer.dis-global.com/creditos/api/v1
+      # Estos APK son de pruebas (firmados con la llave debug): se permiten capturas para reportar
+      # fallas. En un push siempre; a mano, según la casilla. Un release real NO debe llevarla.
+      EXPO_PUBLIC_ALLOW_SCREENSHOTS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.capturas) && '0' || '1' }}
     steps:
       - uses: actions/checkout@v4
 

@@ -5,6 +5,13 @@ export const API_BASE_URL = (
 
 export const USE_MOCK = process.env.EXPO_PUBLIC_USE_MOCK === '1';
 
+/**
+ * Capturas de pantalla permitidas: en desarrollo (`__DEV__`) y en los APK de PRUEBA, que el workflow
+ * compila con EXPO_PUBLIC_ALLOW_SCREENSHOTS=1. Un release para usuarios reales NO debe llevarla:
+ * sin ella se aplica FLAG_SECURE (Android) y el difuminado en el selector de apps (iOS).
+ */
+export const ALLOW_SCREENSHOTS = __DEV__ || process.env.EXPO_PUBLIC_ALLOW_SCREENSHOTS === '1';
+
 export const DEFAULT_TIMEOUT_MS = 20_000;
 // Solicitar un crédito desembolsa en línea y puede tardar: timeout ≥ 60 s.
 export const DISBURSE_TIMEOUT_MS = 90_000;

@@ -7,8 +7,10 @@ import { appApi } from '../api/endpoints';
 import type { Bank, Loan, PaymentTransaction } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { BankPicker } from '../components/BankPicker';
+import { ReceiptActions } from '../components/ReceiptActions';
 import { Banner, Button, Card, EmptyState, Field, OrangeHeader, Row, Screen, T } from '../components/ui';
 import { formatUsd, isValidAmount, normalizeAmountInput, toBig } from '../lib/money';
+import { htmlToPdf, paymentReceiptHtml } from '../lib/receipts';
 import { loanOutstanding } from '../lib/schedule';
 import { formatInstantDateTime, isValidPhone, normalizePhone, todayInCaracas } from '../lib/validators';
 import { colors, radius, space } from '../theme';
@@ -158,6 +160,41 @@ export default function ReportPayment() {
               <Row label="Capital (baja tu deuda)" value={formatUsd(result.applied.principal_usd)} strong />
             </Card>
           ) : null}
+          <ReceiptActions
+            title="Comprobante del abono"
+            style={{ marginTop: space.md }}
+            getFile={() =>
+              htmlToPdf(
+                paymentReceiptHtml({
+                  title: 'Comprobante de abono',
+                  amount: formatUsd(result.amount_usd),
+                  date: formatInstantDateTime(result.confirmed_at),
+                  rows: [
+                    { label: 'Referencia que reportaste', value: result.provider_reference },
+                    ...(result.bank_reference
+                      ? [{ label: 'Referencia del banco', value: result.bank_reference }]
+                      : []),
+                    ...(result.applied
+                      ? [
+                          ...(toBig(result.applied.mora_usd).gt(0)
+                            ? [{ label: 'Mora', value: formatUsd(result.applied.mora_usd) }]
+                            : []),
+                          { label: 'Interés o comisión', value: formatUsd(result.applied.interest_or_fee_usd) },
+                          {
+                            label: 'Capital (baja tu deuda)',
+                            value: formatUsd(result.applied.principal_usd),
+                            strong: true,
+                          },
+                        ]
+                      : []),
+                  ],
+                  footnote:
+                    'Abono validado con el banco y aplicado a tu crédito: primero a la mora, luego al interés o la comisión, y el resto al capital.',
+                }),
+                `abono-${result.provider_reference}`,
+              )
+            }
+          />
           {result.loan_id ? (
             <Button
               title="Ver mi crédito"

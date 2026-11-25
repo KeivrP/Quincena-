@@ -42,7 +42,9 @@
       [
         "./plugins/withSecureNetwork",
         {
-          "domains": ["developer.dis-global.com"],
+          "domains": [
+            "developer.dis-global.com"
+          ],
           "pins": [
             "fk6IOKit1ild5647BH06ujSIq5XbCgqlbYl6ANhhi88=",
             "C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=",
@@ -59,7 +61,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#0F3D85"
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": false

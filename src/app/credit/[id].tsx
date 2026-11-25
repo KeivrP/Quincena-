@@ -8,9 +8,11 @@ import { appApi } from '../../api/endpoints';
 import type { LoanDetail } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { ChargeBreakdown } from '../../components/ChargeBreakdown';
+import { ReceiptActions } from '../../components/ReceiptActions';
 import { statusPill } from '../../components/CreditCard';
 import { Banner, Button, Card, OrangeHeader, Pill, Row, T } from '../../components/ui';
 import { formatUsd, toBig } from '../../lib/money';
+import { downloadPdf, ReceiptError } from '../../lib/receipts';
 import { installmentAlert, installmentBreakdown, loanOutstanding } from '../../lib/schedule';
 import { formatCivilDate, formatInstantDate } from '../../lib/validators';
 import { colors, space } from '../../theme';
@@ -78,6 +80,14 @@ export default function CreditDetailScreen() {
     } finally {
       setOpening(false);
     }
+  };
+
+  // Compartir o descargar el comprobante: se pide una URL fresca (vence en 1 hora) y se baja el PDF.
+  const receiptFile = async () => {
+    const fresh = await appApi.loan(id);
+    setCredit(fresh);
+    if (!fresh.receipt_download_url) throw new ReceiptError('Este crédito todavía no tiene comprobante.');
+    return downloadPdf(fresh.receipt_download_url, `comprobante-credito-${fresh.id.slice(0, 8)}`);
   };
 
   return (
@@ -169,6 +179,13 @@ export default function CreditDetailScreen() {
                 />
               ) : null}
             </View>
+            {credit.receipt_download_url ? (
+              <ReceiptActions
+                title="Comprobante del crédito"
+                getFile={receiptFile}
+                style={{ marginTop: space.sm }}
+              />
+            ) : null}
 
             <T variant="h3" style={{ marginTop: space.lg, marginBottom: space.sm }}>
               Cronograma de cuotas

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ScreenCapture from 'expo-screen-capture';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
+import { ALLOW_SCREENSHOTS } from '../api/config';
 import { useAuth } from '../auth/AuthProvider';
 import { Button, T, Wordmark } from '../components/ui';
 import { colors, radius, space } from '../theme';
@@ -13,11 +14,12 @@ const isNative = Platform.OS === 'android' || Platform.OS === 'ios';
 /**
  * Sin capturas ni grabación de pantalla, y el contenido oculto en el selector de apps
  * (FLAG_SECURE en Android; difuminado en iOS). Toda la app maneja montos, cédula y datos de
- * cobro, así que va global. En desarrollo se deja capturar para poder documentar.
+ * cobro, así que va global. En desarrollo y en los APK de prueba se deja capturar para poder
+ * documentar y reportar fallas (ALLOW_SCREENSHOTS en api/config).
  */
 function useScreenProtection() {
   useEffect(() => {
-    if (!isNative || __DEV__) return;
+    if (!isNative || ALLOW_SCREENSHOTS) return;
     ScreenCapture.preventScreenCaptureAsync('app').catch(() => undefined);
     if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync(0.9).catch(() => undefined);
   }, []);
