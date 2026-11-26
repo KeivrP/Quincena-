@@ -1,11 +1,11 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, View } from 'react-native';
 import { messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import type { Loan } from '../../api/types';
 import { CreditCard } from '../../components/CreditCard';
-import { Banner, EmptyState, OrangeHeader } from '../../components/ui';
+import { Banner, Button, EmptyState, OrangeHeader } from '../../components/ui';
 import { colors, space } from '../../theme';
 
 export default function Credits() {
@@ -44,7 +44,17 @@ export default function Credits() {
             await load();
             setRefreshing(false);
           }}
-          ListHeaderComponent={error ? <Banner tone="error" message={error} /> : undefined}
+          ListHeaderComponent={
+            <View style={{ gap: space.sm, marginBottom: space.sm }}>
+              {error ? <Banner tone="error" message={error} /> : null}
+              <Button
+                title="Estado de cuenta"
+                icon="document-text-outline"
+                variant="outline"
+                onPress={() => router.push('/statement')}
+              />
+            </View>
+          }
           ListEmptyComponent={
             <EmptyState
               icon="wallet-outline"

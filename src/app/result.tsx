@@ -61,7 +61,7 @@ export default function Result() {
             {formatUsd(p.amount)}
           </T>
         ) : null}
-        {p.amount_bs && key === 'disbursed' ? <T color={colors.textMuted}>{formatBs(p.amount_bs)}</T> : null}
+        {p.amount_bs && key === 'disbursed' ? <T color={colors.textMuted}>Recibiste {formatBs(p.amount_bs)}</T> : null}
         <T color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.sm, paddingHorizontal: space.xl }}>
           {p.message || c.text}
         </T>

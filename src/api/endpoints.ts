@@ -1,4 +1,4 @@
-import { request } from './client';
+import { request, requestBytes } from './client';
 import { DISBURSE_TIMEOUT_MS, LOGIN_TIMEOUT_MS, PAYMENT_TIMEOUT_MS } from './config';
 import { ApiError } from './errors';
 import { withIdempotency } from './idempotency';
@@ -45,6 +45,13 @@ export const authApi = {
     request<void>('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
 
   /** 202 siempre, exista o no la cuenta. Llega un código de 6 dígitos por correo. */
+  /**
+   * Reenvía el correo de bienvenida con una contraseña temporal NUEVA (informe de QA, D5). Público.
+   * Siempre 202 y el mismo `message`, exista o no la cuenta; 429 `code_request_limited` al pasarse.
+   */
+  resendActivation: (email: string) =>
+    request<{ message: string }>('/auth/activation/resend', { method: 'POST', auth: false, body: { email } }),
+
   requestPasswordReset: (email: string) =>
     request<{ message: string }>('/auth/password-reset/request', { method: 'POST', auth: false, body: { email } }),
 
@@ -58,6 +65,18 @@ export const authApi = {
 };
 
 export const appApi = {
+  /**
+   * PDF del estado de cuenta del propio trabajador. `as_of`: saldos al cierre de ese día (sin él, hoy);
+   * `date_from`/`date_to` solo acotan lo que se lista. 422 por fechas; 429 statement_download_limited.
+   */
+  statement: (q: { as_of?: string; date_from?: string; date_to?: string } = {}) => {
+    const qs = Object.entries(q)
+      .filter(([, v]) => !!v)
+      .map(([k, v]) => `${k}=${encodeURIComponent(v!)}`)
+      .join('&');
+    return requestBytes(`/app/statement${qs ? `?${qs}` : ''}`, { timeoutMs: 45_000 });
+  },
+
   /** Única ruta `/app/*` disponible con la contraseña temporal. */
   profile: () => request<Profile>('/app/profile'),
 

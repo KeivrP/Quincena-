@@ -5,9 +5,10 @@ import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { ALLOW_SCREENSHOTS } from '../api/config';
 import { useAuth } from '../auth/AuthProvider';
 import { Button, T, Wordmark } from '../components/ui';
+import { BRAND } from '../config/brand';
 import { colors, radius, space } from '../theme';
 import { authenticateWithDevice, canUseDeviceLock } from './device';
-import { onResume } from './inactivity';
+import { onResume, shouldEvaluateOnSignIn } from './inactivity';
 
 const isNative = Platform.OS === 'android' || Platform.OS === 'ios';
 
@@ -32,7 +33,7 @@ function useScreenProtection() {
  */
 export function AppLock() {
   useScreenProtection();
-  const { status, signOut } = useAuth();
+  const { status, sessionOrigin, signOut } = useAuth();
   const [locked, setLocked] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -49,14 +50,14 @@ export function AppLock() {
     if (action === 'signOut') await signOut();
   }, [status, signOut]);
 
-  // Arranque en frío con la sesión guardada.
+  // Arranque en frío con la sesión guardada. Tras un login interactivo no se bloquea (QA C7).
   useEffect(() => {
     if (status === 'signedIn' && !evaluated.current) {
       evaluated.current = true;
-      void evaluate();
+      if (shouldEvaluateOnSignIn(sessionOrigin)) void evaluate();
     }
     if (status === 'signedOut') evaluated.current = false;
-  }, [status, evaluate]);
+  }, [status, sessionOrigin, evaluate]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
@@ -70,7 +71,7 @@ export function AppLock() {
   const unlock = useCallback(async () => {
     setPrompting(true);
     setFailed(false);
-    const ok = await authenticateWithDevice('Desbloquea Real ½');
+    const ok = await authenticateWithDevice(`Desbloquea ${BRAND.name}`);
     setPrompting(false);
     if (ok) setLocked(false);
     else setFailed(true);

@@ -1,28 +1,40 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import { router } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { USE_MOCK } from '../../api/config';
 import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import type { CreditAgreement } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
+import { PdfViewer } from '../../components/PdfViewer';
 import { Steps } from '../../components/Steps';
 import { Banner, Button, Card, OrangeHeader, Screen, T } from '../../components/ui';
+import { downloadPdf } from '../../lib/receipts';
 import { colors, radius, space } from '../../theme';
 
 function toHex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** SHA-256 del PDF exacto que el trabajador vio. La URL es prefirmada: GET sin Authorization. */
-async function hashPdf(url: string): Promise<string> {
-  if (USE_MOCK) return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, url);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('expired');
-  return toHex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, await res.arrayBuffer()));
+/** El PDF del contrato tal como lo vio el trabajador: su base64 (para el visor) y su SHA-256. */
+type Viewed = { url: string; base64: string; sha256: string };
+
+/**
+ * Descarga el contrato en el momento (la URL prefirmada vence en ~1 h) a la caché de la app y
+ * calcula el SHA-256 de ESOS bytes: se firma exactamente lo que se mostró (guía §6.1).
+ */
+async function downloadContract(url: string): Promise<Viewed> {
+  const file = await downloadPdf(url, 'contrato-marco');
+  const bytes = await file.bytes();
+  const sha256 = USE_MOCK
+    ? await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, url)
+    : toHex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes.buffer as ArrayBuffer));
+  const base64 = await file.base64();
+  file.delete();
+  return { url, base64, sha256 };
 }
 
 export default function ContractScreen() {
@@ -32,6 +44,10 @@ export default function ContractScreen() {
   const [opened, setOpened] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [viewed, setViewed] = useState<Viewed | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -60,12 +76,21 @@ export default function ContractScreen() {
     };
   }, []);
 
+  // M1: el contrato se lee DENTRO de la app. Cada apertura pide una URL fresca y descarga el PDF.
   const open = async () => {
-    // Pedimos una URL fresca cada vez: las prefirmadas vencen en ~1 h.
-    const c = (await load()) ?? contract;
-    if (!c) return;
-    await WebBrowser.openBrowserAsync(c.download_url);
-    setOpened(true);
+    setOpening(true);
+    setError(null);
+    try {
+      const c = (await load()) ?? contract;
+      if (!c) return;
+      setViewed(await downloadContract(c.download_url));
+      setViewerOpen(true);
+      setOpened(true);
+    } catch (e) {
+      setError(e instanceof ApiError ? messageFor(e) : 'No pudimos descargar el contrato. Revisa tu conexión.');
+    } finally {
+      setOpening(false);
+    }
   };
 
   const sign = async () => {
@@ -74,7 +99,9 @@ export default function ContractScreen() {
     try {
       const fresh = (await load()) ?? contract;
       if (!fresh) return;
-      const hash = await hashPdf(fresh.download_url);
+      // Se firma el hash de lo que se mostró; si no se abrió, se descarga ahora.
+      const shown = viewed ?? (await downloadContract(fresh.download_url));
+      const hash = shown.sha256;
       if (fresh.pdf_sha256 && fresh.pdf_sha256.toLowerCase() !== hash) {
         throw new Error('El documento cambió. Ábrelo de nuevo antes de firmar.');
       }
@@ -91,8 +118,20 @@ export default function ContractScreen() {
           router.replace('/');
           return;
         }
+        // El PDF cambió (p. ej. tras una actualización del contrato): no es un error del usuario.
+        // Se muestra la versión nueva para que la lea y firme (QA M1).
+        setViewed(null);
         setOpened(false);
-        setError('El contrato se actualizó. Ábrelo de nuevo antes de firmar.');
+        setNotice('El contrato se actualizó. Te mostramos la versión nueva: revísala y vuelve a firmar.');
+        if (now) {
+          try {
+            setViewed(await downloadContract(now.download_url));
+            setViewerOpen(true);
+            setOpened(true);
+          } catch {
+            // Si no baja, queda el botón «Leer contrato»
+          }
+        }
         return;
       }
       setError(e instanceof Error && !('problem' in e) ? e.message : messageFor(e));
@@ -110,6 +149,11 @@ export default function ContractScreen() {
         {error ? (
           <View style={{ marginBottom: space.md }}>
             <Banner tone="error" message={error} />
+          </View>
+        ) : null}
+        {notice ? (
+          <View style={{ marginBottom: space.md }}>
+            <Banner tone="info" message={notice} />
           </View>
         ) : null}
         <Card>
@@ -140,6 +184,7 @@ export default function ContractScreen() {
             icon="eye-outline"
             style={{ marginTop: space.md }}
             onPress={open}
+            loading={opening}
             disabled={!contract}
           />
         </Card>
@@ -183,6 +228,22 @@ export default function ContractScreen() {
           </T>
         ) : null}
       </Screen>
+      <Modal visible={viewerOpen && !!viewed} animationType="slide" onRequestClose={() => setViewerOpen(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: space.md,
+            }}
+          >
+            <T variant="h3">Contrato marco</T>
+            <Button title="Cerrar" variant="ghost" onPress={() => setViewerOpen(false)} />
+          </View>
+          {viewed ? <PdfViewer base64={viewed.base64} /> : null}
+        </SafeAreaView>
+      </Modal>
     </View>
   );
 }

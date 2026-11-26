@@ -34,6 +34,16 @@ const state = {
 
 const GRACE_DAYS = 3;
 
+/** PDF mínimo válido de una página: el estado de cuenta del modo demo. */
+const MOCK_STATEMENT_PDF = [
+  '%PDF-1.4',
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj',
+  'trailer<</Root 1 0 R>>',
+  '%%EOF',
+].join(String.fromCharCode(10));
+
 function json(status: number, body: unknown, problem = false): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
     status,
@@ -49,7 +59,7 @@ const problem = (status: number, title: string, detail: string, code: string, ex
   );
 
 /** 422 validation_error con un error de campo, como los arma el backend. */
-const fieldProblem = (field: string, type: string, msg: string) =>
+const fieldProblem = (field: string, type: string, msg: string, where: 'body' | 'query' = 'body') =>
   json(
     422,
     {
@@ -58,7 +68,7 @@ const fieldProblem = (field: string, type: string, msg: string) =>
       status: 422,
       code: 'validation_error',
       detail: 'Uno o más campos no son válidos.',
-      extra: { errors: [{ loc: ['body', field], msg, type }] },
+      extra: { errors: [{ loc: [where, field], msg, type }] },
     },
     true,
   );
@@ -207,6 +217,9 @@ function createLoan(q: Quote, opts: { inReview?: boolean } = {}): LoanDetail {
     mora_accrued_usd: '0.00',
     mora_paid_usd: '0.00',
     outstanding_usd: i.total_amount_usd,
+    outstanding_principal_usd: i.principal_component_usd,
+    outstanding_interest_or_fee_usd: i.interest_or_fee_component_usd,
+    outstanding_mora_usd: '0.00',
     overdue_since: withGrace && i.sequence_number === 1 ? addDays(-1) : null,
     paid_at: null,
     mora_grace_ends_on: withGrace ? (i.sequence_number === 1 ? addDays(GRACE_DAYS - 1) : i.due_date) : null,
@@ -230,6 +243,7 @@ function createLoan(q: Quote, opts: { inReview?: boolean } = {}): LoanDetail {
     rate_percent_snapshot: q.amortization_method === 'flat_prorated' ? '8.000' : '2.000',
     payment_frequency_snapshot: 'monthly',
     fx_rate_at_disbursement: opts.inReview ? null : RATE,
+    principal_bs: opts.inReview ? null : new Big(q.principal_usd).times(RATE).toFixed(2),
     fx_rate_date: opts.inReview ? null : q.fx_rate_date,
     requested_at: now,
     disbursed_at: opts.inReview ? null : now,
@@ -373,6 +387,11 @@ export async function mockRequest(
       state.password = body.new_password;
       state.mustChange = false;
       return json(204, undefined);
+    case route === 'POST /auth/activation/resend':
+      return json(202, {
+        message:
+          'Si tu cuenta aún no está activada, te enviamos un correo nuevo con una contraseña temporal. Si ya la activaste, usa «Olvidé mi contraseña».',
+      });
     case route === 'POST /auth/password-reset/request':
       return json(202, { message: 'Si el correo está registrado, enviamos un código de 6 dígitos.' });
     case route === 'POST /auth/password-reset/confirm':
@@ -384,20 +403,32 @@ export async function mockRequest(
       return json(200, profile());
     case route === 'GET /app/credit-products':
       return json(200, [PRODUCT]);
+    case route.startsWith('GET /app/statement'): {
+      const asOf = /as_of=(\d{4}-\d{2}-\d{2})/.exec(path)?.[1];
+      if (asOf && asOf > new Date().toISOString().slice(0, 10))
+        return fieldProblem('as_of', 'value_error', 'La fecha de corte no puede ser posterior a hoy.', 'query');
+      return new Response(MOCK_STATEMENT_PDF, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'attachment; filename="estado_cuenta_maria_perez_' + (asOf ?? 'hoy') + '.pdf"',
+        },
+      });
+    }
     case route === 'GET /app/sessions': {
       const now = Date.now();
       return json(200, [
         {
           family_id: 'f'.repeat(32),
           ip: '190.202.10.4',
-          user_agent: headers['User-Agent'] ?? 'RealMedio/1.0.0 (Android 14; Demo)',
+          user_agent: headers['User-Agent'] ?? 'RialMedio/1.0.0 (Android 14; Demo)',
           last_seen_at: new Date(now).toISOString(),
           is_current: true,
         },
         ...Array.from({ length: state.otherSessions }, (_, k) => ({
           family_id: `${k}`.padStart(32, 'a'),
           ip: '186.24.7.91',
-          user_agent: 'RealMedio/1.0.0 (Android 13; Moto G)',
+          user_agent: 'RialMedio/1.0.0 (Android 13; Moto G)',
           last_seen_at: new Date(now - 6 * 24 * 3600 * 1000).toISOString(),
           is_current: false,
         })),
@@ -587,6 +618,12 @@ export async function mockRequest(
           toInterest = toInterest.plus(interest);
           toPrincipal = toPrincipal.plus(principal);
           inst.outstanding_usd = new Big(inst.outstanding_usd).minus(apply).toFixed(2);
+          inst.outstanding_interest_or_fee_usd = new Big(inst.interest_or_fee_component_usd)
+            .minus(inst.paid_fee_interest_usd)
+            .toFixed(2);
+          inst.outstanding_principal_usd = new Big(inst.principal_component_usd)
+            .minus(inst.paid_principal_usd)
+            .toFixed(2);
           remaining = remaining.minus(apply);
           if (new Big(inst.outstanding_usd).eq(0)) {
             inst.status = 'paid';

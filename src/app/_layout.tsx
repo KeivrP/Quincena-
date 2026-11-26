@@ -5,10 +5,10 @@ import {
   Poppins_700Bold,
   useFonts,
 } from '@expo-google-fonts/poppins';
-import { SplashScreen } from 'expo-router';
+import { router, SplashScreen } from 'expo-router';
 import { Stack } from 'expo-router/stack';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../auth/AuthProvider';
 import { AppLock } from '../security/AppLock';
@@ -20,6 +20,15 @@ function RootStack() {
   const { status } = useAuth();
   const [fontsLoaded] = useFonts({ Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold });
   const ready = fontsLoaded && status !== 'loading';
+  const prevStatus = useRef(status);
+
+  // Si la sesión se cierra (logout, sesión vencida o revocada) mientras se ve una pantalla con
+  // sesión, se vuelve a Login: no se puede quedar un formulario que ya no tiene con qué enviarse
+  // (informe de QA, C7). Login muestra el motivo.
+  useEffect(() => {
+    if (prevStatus.current === 'signedIn' && status === 'signedOut') router.replace('/login');
+    prevStatus.current = status;
+  }, [status]);
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();

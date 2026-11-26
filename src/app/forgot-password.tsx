@@ -4,7 +4,8 @@ import { View } from 'react-native';
 import { fieldMessage, messageFor } from '../api/errors';
 import { authApi } from '../api/endpoints';
 import { Banner, Button, Card, Field, OrangeHeader, Screen, T } from '../components/ui';
-import { isValidEmail, passwordIssues } from '../lib/validators';
+import { PasswordRules, passwordFieldError } from '../components/ChangePasswordForm';
+import { isValidEmail } from '../lib/validators';
 import { colors, space } from '../theme';
 
 /**
@@ -18,6 +19,7 @@ export default function ForgotPassword() {
   const [code, setCode] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [tried, setTried] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ code?: string; pw?: string }>({});
@@ -39,8 +41,9 @@ export default function ForgotPassword() {
   const confirm = async () => {
     setFieldErrors({});
     if (!/^\d{6}$/.test(code)) return setFieldErrors({ code: 'El código tiene 6 dígitos.' });
-    const issues = passwordIssues(pw);
-    if (issues.length) return setFieldErrors({ pw: `Tu contraseña necesita: ${issues.join(', ').toLowerCase()}.` });
+    setTried(true);
+    const ruleError = passwordFieldError(pw);
+    if (ruleError) return setFieldErrors({ pw: ruleError });
     if (pw !== pw2) return setError('Las contraseñas no coinciden.');
     setLoading(true);
     setError(null);
@@ -112,8 +115,8 @@ export default function ForgotPassword() {
                 value={pw}
                 onChangeText={setPw}
                 error={fieldErrors.pw}
-                hint="8 a 128 caracteres, con mayúscula, minúscula y número"
               />
+              <PasswordRules pw={pw} showErrors={tried} />
               <Field label="Repite la contraseña" icon="lock-closed-outline" secure value={pw2} onChangeText={setPw2} />
               <Button title="Cambiar contraseña" onPress={confirm} loading={loading} />
               <Button title="Reenviar código" variant="ghost" onPress={send} />

@@ -102,11 +102,13 @@ export default function Login() {
               variant="label"
               color={colors.textMuted}
               style={{ textAlign: 'center', marginTop: space.lg }}
-              onPress={() => router.push('/check-email')}
+              onPress={() =>
+                router.push({ pathname: '/resend-activation', params: isValidEmail(email) ? { email } : {} })
+              }
             >
-              ¿Primera vez?{' '}
+              ¿No te llegó la contraseña temporal?{' '}
               <T variant="label" color={colors.primary}>
-                Revisa tu correo de bienvenida
+                Reenviar correo de bienvenida
               </T>
             </T>
             {USE_MOCK ? (

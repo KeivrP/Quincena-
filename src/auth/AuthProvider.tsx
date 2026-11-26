@@ -6,6 +6,7 @@ import { ApiError } from '../api/errors';
 import { clearSession, loadSession, saveSession } from '../api/tokens';
 import type { Profile } from '../api/types';
 import { secureStorage } from '../lib/storage';
+import type { SessionOrigin } from '../security/inactivity';
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
 
@@ -13,6 +14,8 @@ interface AuthState {
   status: Status;
   profile: Profile | null;
   mustChangePassword: boolean;
+  /** Cómo empezó la sesión actual (ver security/inactivity.ts). */
+  sessionOrigin: SessionOrigin;
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   refreshProfile(): Promise<Profile | null>;
@@ -36,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [mustChangePassword, setMustChange] = useState(false);
+  const [sessionOrigin, setSessionOrigin] = useState<SessionOrigin>('restored');
 
   const refreshProfile = useCallback(async () => {
     const p = await appApi.profile();
@@ -105,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       await setMust(me.must_change_password);
       await refreshProfile();
+      setSessionOrigin('login');
       setStatus('signedIn');
     },
     [refreshProfile, setMust],
@@ -129,8 +134,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshProfile, setMust]);
 
   const value = useMemo(
-    () => ({ status, profile, mustChangePassword, signIn, signOut, refreshProfile, passwordChanged }),
-    [status, profile, mustChangePassword, signIn, signOut, refreshProfile, passwordChanged],
+    () => ({ status, profile, mustChangePassword, sessionOrigin, signIn, signOut, refreshProfile, passwordChanged }),
+    [status, profile, mustChangePassword, sessionOrigin, signIn, signOut, refreshProfile, passwordChanged],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

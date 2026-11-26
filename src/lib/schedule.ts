@@ -122,3 +122,50 @@ export function installmentAlert(
 
 /** "5 %" a partir de "5.000". */
 export const formatPercent = (p: Money) => `${toBig(p).toString().replace('.', ',')} %`;
+
+type RemainingInst = Pick<
+  LoanInstallment,
+  | 'status'
+  | 'total_amount_usd'
+  | 'outstanding_usd'
+  | 'paid_principal_usd'
+  | 'paid_fee_interest_usd'
+  | 'mora_paid_usd'
+  | 'outstanding_principal_usd'
+  | 'outstanding_interest_or_fee_usd'
+  | 'outstanding_mora_usd'
+>;
+
+/**
+ * Cuota con abonos que todavía no está pagada (informe de QA, C3): lo que falta de capital, interés
+ * o comisión y mora, y lo ya abonado (`total_amount_usd − outstanding_usd`). `null` si la cuota está
+ * pagada, cancelada o no recibió abonos: en ese caso se muestra el desglose original.
+ */
+export function installmentRemaining(i: RemainingInst): { text: string; paid: Money } | null {
+  if (i.status === 'paid' || i.status === 'cancelled') return null;
+  const hasPayments =
+    toBig(i.paid_principal_usd).gt(0) || toBig(i.paid_fee_interest_usd).gt(0) || toBig(i.mora_paid_usd).gt(0);
+  if (!hasPayments || i.outstanding_principal_usd == null) return null;
+  const parts = [
+    `Capital ${formatUsd(i.outstanding_principal_usd)}`,
+    `Interés ${formatUsd(i.outstanding_interest_or_fee_usd)}`,
+  ];
+  if (toBig(i.outstanding_mora_usd).gt(0)) parts.push(`Mora ${formatUsd(i.outstanding_mora_usd)}`);
+  const paid = toBig(i.total_amount_usd).minus(toBig(i.outstanding_usd));
+  return { text: `Falta: ${parts.join(' · ')}`, paid: (paid.gt(0) ? paid : toBig('0')).toFixed(2) };
+}
+
+/**
+ * «Pagar cuota» (informe de QA, C4): lo que hay que pagar para quedar al día con la próxima cuota,
+ * es decir la suma de las vencidas más la próxima por vencer. `null` si no queda nada por pagar.
+ */
+export function installmentPayAmount(xs: OwedInst[]): Money | null {
+  const open = xs
+    .filter((i) => (i.status === 'scheduled' || i.status === 'overdue') && toBig(i.outstanding_usd).gt(0))
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  if (open.length === 0) return null;
+  const overdue = open.filter((i) => i.status === 'overdue');
+  const nextScheduled = open.find((i) => i.status === 'scheduled');
+  const picked = nextScheduled ? [...overdue, nextScheduled] : overdue.length ? overdue : [open[0]];
+  return picked.reduce((acc, i) => acc.plus(toBig(i.outstanding_usd)), toBig('0')).toFixed(2);
+}

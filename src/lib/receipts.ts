@@ -2,6 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
+import { BRAND } from '../config/brand';
 
 /**
  * Recibos en PDF: el comprobante del crédito (URL prefirmada del backend, vence en 1 hora) y el
@@ -47,6 +48,14 @@ export async function htmlToPdf(html: string, name: string): Promise<File> {
   return target;
 }
 
+/** Guarda bytes de un PDF (p. ej. el estado de cuenta) en la caché privada de la app. */
+export async function bytesToPdf(bytes: Uint8Array, name: string): Promise<File> {
+  const file = cacheFile(name);
+  file.create();
+  await file.write(bytes);
+  return file;
+}
+
 /** Abre la hoja de compartir del sistema (WhatsApp, correo, Drive…). */
 export async function sharePdf(file: File, title: string): Promise<void> {
   if (!(await Sharing.isAvailableAsync())) {
@@ -82,7 +91,7 @@ export async function savePdfToDevice(file: File, title: string): Promise<SaveRe
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** HTML del comprobante de un abono: filas etiqueta/valor, con la marca Real ½. */
+/** HTML del comprobante de un abono: filas etiqueta/valor, con la marca del producto. */
 export function paymentReceiptHtml(options: {
   title: string;
   amount: string;
@@ -92,8 +101,7 @@ export function paymentReceiptHtml(options: {
 }): string {
   const rows = options.rows
     .map(
-      (r) =>
-        `<tr><td>${escapeHtml(r.label)}</td><td class="v${r.strong ? ' s' : ''}">${escapeHtml(r.value)}</td></tr>`,
+      (r) => `<tr><td>${escapeHtml(r.label)}</td><td class="v${r.strong ? ' s' : ''}">${escapeHtml(r.value)}</td></tr>`,
     )
     .join('');
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${escapeHtml(options.title)}</title>
@@ -109,7 +117,7 @@ export function paymentReceiptHtml(options: {
   td.s{font-weight:700}
   .foot{margin-top:24px;color:#6B7280;font-size:11px}
 </style></head><body>
-  <div class="brand">Real ½</div>
+  <div class="brand">${escapeHtml(BRAND.name)}</div>
   <h1>${escapeHtml(options.title)}</h1>
   <div class="amount">${escapeHtml(options.amount)}</div>
   <div class="muted">${escapeHtml(options.date)}</div>

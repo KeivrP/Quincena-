@@ -8,7 +8,7 @@ import { Banner, Button, Card, OrangeHeader, Pill, Screen, T } from '../componen
 import { formatInstantDateTime } from '../lib/validators';
 import { colors, space } from '../theme';
 
-/** "RealMedio/1.2.0 (Android 14; SM-A145M)" → "Android 14 · SM-A145M". */
+/** "RialMedio/1.2.0 (Android 14; SM-A145M)" → "Android 14 · SM-A145M". */
 function deviceName(ua: string | null): string {
   if (!ua) return 'Dispositivo desconocido';
   const m = ua.match(/\(([^)]+)\)/);

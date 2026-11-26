@@ -1,0 +1,148 @@
+import { useState } from 'react';
+import { Modal, Pressable, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ApiError, fieldMessage, messageFor } from '../api/errors';
+import { appApi } from '../api/endpoints';
+import { PdfViewer } from '../components/PdfViewer';
+import { ReceiptActions } from '../components/ReceiptActions';
+import { Banner, Button, Card, Field, OrangeHeader, Screen, T } from '../components/ui';
+import { bytesToPdf, ReceiptError } from '../lib/receipts';
+import { formatCivilDate, todayInCaracas } from '../lib/validators';
+import { colors, radius, space } from '../theme';
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Mensaje de un error del estado de cuenta (guía de `GET /app/statement`). */
+function statementError(e: unknown): string {
+  const asOf = fieldMessage(e, 'as_of');
+  if (asOf) return 'La fecha de corte no puede ser posterior a hoy.';
+  return e instanceof ApiError ? messageFor(e) : 'Revisa tu conexión e inténtalo de nuevo.';
+}
+
+/**
+ * Estado de cuenta del propio trabajador en PDF (`GET /app/statement`): saldos de hoy o al cierre
+ * de un día pasado. El PDF tiene nombre, cédula y saldos: se arma en la caché privada de la app solo
+ * cuando el trabajador lo pide, y él decide si lo ve, lo comparte o lo guarda.
+ */
+export default function Statement() {
+  const today = todayInCaracas();
+  const [mode, setMode] = useState<'today' | 'asOf'>('today');
+  const [asOf, setAsOf] = useState(today);
+  const [dateError, setDateError] = useState<string | undefined>();
+  const [error, setError] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+
+  const query = () => {
+    if (mode === 'today') return {};
+    if (!DATE_RE.test(asOf)) throw new Error('date');
+    if (asOf > today) throw new Error('future');
+    return { as_of: asOf };
+  };
+
+  const checkDate = (): boolean => {
+    if (mode === 'today') return true;
+    const msg = !DATE_RE.test(asOf)
+      ? 'Formato AAAA-MM-DD.'
+      : asOf > today
+        ? 'La fecha de corte no puede ser posterior a hoy.'
+        : undefined;
+    setDateError(msg);
+    return !msg;
+  };
+
+  const download = async () => {
+    const r = await appApi.statement(query());
+    const name = r.fileName ?? `estado-de-cuenta-${mode === 'today' ? today : asOf}`;
+    return bytesToPdf(r.bytes, name);
+  };
+
+  const view = async () => {
+    if (!checkDate()) return;
+    setOpening(true);
+    setError(null);
+    try {
+      const file = await download();
+      setViewing(await file.base64());
+    } catch (e) {
+      setError(statementError(e));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const option = (key: 'today' | 'asOf', title: string, text: string) => (
+    <Pressable
+      onPress={() => setMode(key)}
+      style={{
+        padding: space.md,
+        borderRadius: radius.md,
+        borderWidth: 1.5,
+        borderColor: mode === key ? colors.primary : colors.border,
+        backgroundColor: colors.white,
+        marginBottom: space.sm,
+      }}
+    >
+      <T variant="label">{title}</T>
+      <T variant="caption" color={colors.textMuted}>
+        {text}
+      </T>
+    </Pressable>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <OrangeHeader title="Estado de cuenta" subtitle="Tus créditos, pagos y saldos en PDF" />
+      <Screen edges={['bottom']}>
+        {error ? (
+          <View style={{ marginBottom: space.md }}>
+            <Banner tone="error" message={error} />
+          </View>
+        ) : null}
+        <Card>
+          {option('today', 'Saldos de hoy', `Al ${formatCivilDate(today)}.`)}
+          {option('asOf', 'Al cierre de un día', 'Cómo estaban tus saldos al terminar ese día.')}
+          {mode === 'asOf' ? (
+            <Field
+              label="Fecha de corte"
+              icon="calendar-outline"
+              value={asOf}
+              onChangeText={setAsOf}
+              placeholder={today}
+              error={dateError}
+              hint="AAAA-MM-DD. No puede ser posterior a hoy."
+            />
+          ) : null}
+          <Button title="Ver estado de cuenta" icon="eye-outline" loading={opening} onPress={view} />
+          <ReceiptActions
+            title="Estado de cuenta"
+            style={{ marginTop: space.sm }}
+            getFile={async () => {
+              if (!checkDate()) throw new ReceiptError('Revisa la fecha de corte.');
+              try {
+                return await download();
+              } catch (e) {
+                setError(statementError(e));
+                throw e;
+              }
+            }}
+          />
+          <T variant="caption" color={colors.textMuted} style={{ marginTop: space.sm }}>
+            Tiene tu nombre, cédula y saldos: compártelo solo con quien lo necesite.
+          </T>
+        </Card>
+      </Screen>
+      <Modal visible={!!viewing} animationType="slide" onRequestClose={() => setViewing(null)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
+          <View
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: space.md }}
+          >
+            <T variant="h3">Estado de cuenta</T>
+            <Button title="Cerrar" variant="ghost" onPress={() => setViewing(null)} />
+          </View>
+          {viewing ? <PdfViewer base64={viewing} /> : null}
+        </SafeAreaView>
+      </Modal>
+    </View>
+  );
+}

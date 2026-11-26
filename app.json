@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Real ½",
+    "name": "Rial ½",
     "slug": "real-medio",
     "scheme": "realmedio",
     "version": "0.1.0",
@@ -14,9 +14,7 @@
     "android": {
       "package": "com.disglobal.realmedio",
       "allowBackup": false,
-      "permissions": [
-        "INTERNET"
-      ],
+      "permissions": ["INTERNET"],
       "adaptiveIcon": {
         "backgroundColor": "#0F3D85",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -36,15 +34,13 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Real ½ usa Face ID para proteger tu cuenta y confirmar operaciones con dinero."
+          "faceIDPermission": "Rial ½ usa Face ID para proteger tu cuenta y confirmar operaciones con dinero."
         }
       ],
       [
         "./plugins/withSecureNetwork",
         {
-          "domains": [
-            "developer.dis-global.com"
-          ],
+          "domains": ["developer.dis-global.com"],
           "pins": [
             "fk6IOKit1ild5647BH06ujSIq5XbCgqlbYl6ANhhi88=",
             "C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=",

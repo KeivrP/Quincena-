@@ -11,9 +11,15 @@ import { ChargeBreakdown } from '../../components/ChargeBreakdown';
 import { ReceiptActions } from '../../components/ReceiptActions';
 import { statusPill } from '../../components/CreditCard';
 import { Banner, Button, Card, OrangeHeader, Pill, Row, T } from '../../components/ui';
-import { formatUsd, toBig } from '../../lib/money';
+import { formatBs, formatUsd, toBig } from '../../lib/money';
 import { downloadPdf, ReceiptError } from '../../lib/receipts';
-import { installmentAlert, installmentBreakdown, loanOutstanding } from '../../lib/schedule';
+import {
+  installmentAlert,
+  installmentBreakdown,
+  installmentPayAmount,
+  installmentRemaining,
+  loanOutstanding,
+} from '../../lib/schedule';
 import { formatCivilDate, formatInstantDate } from '../../lib/validators';
 import { colors, space } from '../../theme';
 
@@ -67,6 +73,8 @@ export default function CreditDetailScreen() {
   const outstanding = credit ? loanOutstanding(credit.installments) : '0.00';
   const hasOverdue = !!credit?.installments.some((i) => i.status === 'overdue');
   const grace = credit?.grace_period_days_snapshot ?? 0;
+  const payAmount = credit ? installmentPayAmount(credit.installments) : null;
+  const canPay = credit?.status === 'active' && !!profile?.payment_destination;
 
   const openReceipt = async () => {
     setOpening(true);
@@ -130,6 +138,7 @@ export default function CreditDetailScreen() {
               <T variant="amount">{formatUsd(inReview ? credit.principal_usd : outstanding)}</T>
               <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.sm }} />
               <Row label="Monto recibido" value={formatUsd(credit.principal_usd)} />
+              {credit.principal_bs ? <Row label="Recibido en bolívares" value={formatBs(credit.principal_bs)} /> : null}
               <Row
                 label="Cuotas"
                 value={`${credit.installments_count} · Total ${formatUsd(credit.total_payable_usd)}`}
@@ -141,7 +150,7 @@ export default function CreditDetailScreen() {
                 fees={credit.fees}
               />
               {credit.fx_rate_at_disbursement ? (
-                <Row label="Tasa del desembolso" value={`Bs. ${credit.fx_rate_at_disbursement}`} />
+                <Row label="Tasa del desembolso" value={formatBs(credit.fx_rate_at_disbursement)} />
               ) : null}
               <Row
                 label="Período de gracia"
@@ -170,21 +179,35 @@ export default function CreditDetailScreen() {
                   onPress={openReceipt}
                 />
               ) : null}
-              {credit.status === 'active' && profile?.payment_destination ? (
+            </View>
+            {canPay ? (
+              // C4: «Pagar cuota» lleva el monto de la próxima cuota (más las vencidas); «Abonar otro
+              // monto» lo pide. El backend aplica cualquier monto: mora → interés → capital.
+              <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.sm }}>
+                {payAmount ? (
+                  <Button
+                    title={`Pagar cuota ${formatUsd(payAmount)}`}
+                    icon="checkmark-circle-outline"
+                    style={{ flex: 1 }}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/report-payment',
+                        params: { loanId: credit.id, amount: payAmount, mode: 'installment' },
+                      })
+                    }
+                  />
+                ) : null}
                 <Button
-                  title="Abonar"
+                  title="Abonar otro monto"
                   icon="arrow-up-circle-outline"
+                  variant={payAmount ? 'outline' : 'primary'}
                   style={{ flex: 1 }}
                   onPress={() => router.push({ pathname: '/report-payment', params: { loanId: credit.id } })}
                 />
-              ) : null}
-            </View>
+              </View>
+            ) : null}
             {credit.receipt_download_url ? (
-              <ReceiptActions
-                title="Comprobante del crédito"
-                getFile={receiptFile}
-                style={{ marginTop: space.sm }}
-              />
+              <ReceiptActions title="Comprobante del crédito" getFile={receiptFile} style={{ marginTop: space.sm }} />
             ) : null}
 
             <T variant="h3" style={{ marginTop: space.lg, marginBottom: space.sm }}>
@@ -195,6 +218,7 @@ export default function CreditDetailScreen() {
                 const [label, tint] = INST_STATUS[s.status] ?? [s.status, colors.textMuted];
                 const alert = inReview ? null : installmentAlert(s);
                 const owed = s.status !== 'paid' && s.status !== 'cancelled' && toBig(s.outstanding_usd).gt(0);
+                const remaining = inReview ? null : installmentRemaining(s);
                 return (
                   <View
                     key={s.sequence_number}
@@ -216,8 +240,13 @@ export default function CreditDetailScreen() {
                           Vence {formatCivilDate(s.due_date)}
                         </T>
                         <T variant="caption" color={colors.textMuted}>
-                          {installmentBreakdown(s)}
+                          {remaining ? remaining.text : installmentBreakdown(s)}
                         </T>
+                        {remaining && toBig(remaining.paid).gt(0) ? (
+                          <T variant="caption" color={colors.success}>
+                            Abonado {formatUsd(remaining.paid)}
+                          </T>
+                        ) : null}
                       </View>
                       <View style={{ alignItems: 'flex-end' }}>
                         <T variant="label">{formatUsd(owed && !inReview ? s.outstanding_usd : s.total_amount_usd)}</T>

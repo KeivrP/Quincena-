@@ -96,6 +96,8 @@ const REASON_MESSAGES: Record<string, string> = {
   session_revoked: 'Tu sesión se cerró por seguridad. Inicia sesión de nuevo.',
   token_expired: 'Tu sesión se cerró por seguridad. Inicia sesión de nuevo.',
   invalid_token: 'Tu sesión se cerró por seguridad. Inicia sesión de nuevo.',
+  temporary_password_not_changed:
+    'Tu contraseña no se cambió: tu sesión se cerró. Inicia sesión de nuevo con la contraseña temporal.',
   mfa_required: 'Esta app es solo para trabajadores.',
   invalid_mfa_code: 'Esta app es solo para trabajadores.',
   not_employee: 'Esta app es solo para trabajadores.',
@@ -105,6 +107,8 @@ const REASON_MESSAGES: Record<string, string> = {
   login_locked: 'Demasiados intentos fallidos.',
   refresh_limited: 'Demasiadas solicitudes seguidas.',
   code_request_limited: 'Pediste muchos códigos seguidos.',
+  statement_download_limited: 'Descargaste muchos estados de cuenta seguidos.',
+  payment_date_in_future: 'La fecha del pago no puede ser posterior a hoy.',
   password_reset_confirm_limited: 'Demasiados intentos con el código.',
   password_change_limited: 'Demasiados intentos de cambiar la contraseña.',
   loan_quote_limited: 'Hiciste muchas cotizaciones seguidas.',

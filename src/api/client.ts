@@ -20,7 +20,7 @@ export interface RequestOptions {
  * `user_inactive` (RRHH desactivó la cuenta) o `not_employee` (403 sin reason: la cuenta no es de
  * trabajador). Login lo muestra (guía §4.7).
  */
-export type SessionEndReason = 'session_revoked' | 'user_inactive' | 'not_employee';
+export type SessionEndReason = 'session_revoked' | 'user_inactive' | 'not_employee' | 'temporary_password_not_changed';
 
 type Listener<T> = (arg: T) => void;
 const sessionExpiredListeners = new Set<Listener<SessionEndReason>>();
@@ -42,6 +42,14 @@ export function onPasswordChangeRequired(fn: Listener<void>): () => void {
   return () => passwordChangeListeners.delete(fn);
 }
 
+/**
+ * Precisa el motivo del cierre que se va a mostrar en Login (p. ej. la sesión venció justo al crear
+ * la contraseña: el aviso dice que NO se cambió).
+ */
+export function setSessionEndReason(reason: SessionEndReason): void {
+  lastEndReason = reason;
+}
+
 /** Motivo del último cierre de sesión forzado (se consume una vez, para el aviso de Login). */
 export function takeSessionEndReason(): SessionEndReason | null {
   const r = lastEndReason;
@@ -50,7 +58,7 @@ export function takeSessionEndReason(): SessionEndReason | null {
 }
 
 /**
- * "RealMedio/1.2.0 (Android 14; SM-A145M)": la lista de dispositivos conectados (`GET /app/sessions`)
+ * "RialMedio/1.2.0 (Android 14; SM-A145M)": la lista de dispositivos conectados (`GET /app/sessions`)
  * muestra el User-Agent, así que tiene que ser reconocible (guía §4.8). Nunca lleva datos personales.
  */
 function userAgent(): string {
@@ -60,9 +68,9 @@ function userAgent(): string {
       Device.osVersion ?? ''
     }`.trim();
     const model = Device.modelName ?? 'dispositivo';
-    return `RealMedio/${version} (${os}; ${model})`;
+    return `RialMedio/${version} (${os}; ${model})`;
   } catch {
-    return 'RealMedio';
+    return 'RialMedio';
   }
 }
 let cachedUserAgent: string | null = null;
@@ -218,6 +226,21 @@ async function authedFetch(path: string, opts: RequestOptions): Promise<Response
   }
   if (retry.status === 403) await handleForbidden(path, retry);
   return retry;
+}
+
+/**
+ * Descarga binaria con la sesión (refresh, 401/403 iguales que `request`): p. ej. el PDF del estado de
+ * cuenta. Un error llega como problem+json y se lanza como ApiError.
+ */
+export async function requestBytes(
+  path: string,
+  opts: RequestOptions = {},
+): Promise<{ bytes: Uint8Array; fileName: string | null }> {
+  const res = await authedFetch(path, opts);
+  if (!res.ok) await parse<never>(res);
+  const disposition = res.headers?.get?.('Content-Disposition') ?? '';
+  const m = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return { bytes: new Uint8Array(await res.arrayBuffer()), fileName: m ? decodeURIComponent(m[1]) : null };
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {

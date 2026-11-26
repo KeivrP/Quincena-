@@ -417,3 +417,48 @@ describe('seguridad: igual que el backend', () => {
     expect(r.body.bank_code).toBe('0134');
   });
 });
+
+describe('correcciones de QA (2026-11-26)', () => {
+  it('D5: reenviar el correo de bienvenida responde siempre 202 con el mismo mensaje', async () => {
+    const r = await call('POST', '/auth/activation/resend', { email: 'nadie@example.com' });
+    expect(r.status).toBe(202);
+    expect(r.body.message).toMatch(/contraseña temporal/);
+  });
+
+  it('C2/C3: el crédito trae principal_bs y lo pendiente por cuota', async () => {
+    await activate();
+    const r = await call('POST', '/app/loans', { principal_usd: '200.00' });
+    expect(r.body.loan.principal_bs).toBe(new Big('200.00').times('38.50').toFixed(2));
+    await call(
+      'POST',
+      `/app/loans/${r.body.loan.id}/payments`,
+      {
+        amount_usd: '30.00',
+        reference: 'R1',
+        payment_date: '2026-11-11',
+        payer_bank_code: '0102',
+        payer_account: '04141234567',
+      },
+      { 'Idempotency-Key': 'k-qa' },
+    );
+    const detail = (await call('GET', `/app/loans/${r.body.loan.id}`)).body as LoanDetail;
+    for (const i of detail.installments) {
+      expect(sum([i.outstanding_principal_usd!, i.outstanding_interest_or_fee_usd!, i.outstanding_mora_usd!])).toBe(
+        new Big(i.outstanding_usd).toFixed(2),
+      );
+    }
+  });
+
+  it('estado de cuenta: PDF con nombre de archivo, y 422 con una fecha de corte futura', async () => {
+    await activate();
+    const p = mockRequest('GET', '/app/statement', undefined, {});
+    await jest.advanceTimersByTimeAsync(2000);
+    const ok = await p;
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('Content-Disposition')).toMatch(/filename=/);
+    expect((await ok.text()).startsWith('%PDF')).toBe(true);
+    const future = await call('GET', '/app/statement?as_of=2999-01-01');
+    expect(future.status).toBe(422);
+    expect(future.body.extra.errors[0].loc).toEqual(['query', 'as_of']);
+  });
+});

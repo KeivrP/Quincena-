@@ -9,13 +9,27 @@ import { useAuth } from '../auth/AuthProvider';
 import { BankPicker } from '../components/BankPicker';
 import { ReceiptActions } from '../components/ReceiptActions';
 import { Banner, Button, Card, EmptyState, Field, OrangeHeader, Row, Screen, T } from '../components/ui';
-import { formatUsd, isValidAmount, normalizeAmountInput, toBig } from '../lib/money';
+import { formatAmount, formatUsd, isValidAmount, normalizeAmountInput, toBig } from '../lib/money';
 import { htmlToPdf, paymentReceiptHtml } from '../lib/receipts';
 import { loanOutstanding } from '../lib/schedule';
-import { formatInstantDateTime, isValidPhone, normalizePhone, todayInCaracas } from '../lib/validators';
+import {
+  formatCivilDate,
+  formatInstantDate,
+  formatInstantDateTime,
+  maskPhone,
+  normalizePhone,
+  phoneError,
+  todayInCaracas,
+} from '../lib/validators';
 import { colors, radius, space } from '../theme';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** «Crédito de 0,00 · 15/11/2026 · #1F44FC5E»: a qué crédito va el pago (QA M7). */
+function loanLabel(c: Loan): string {
+  const date = c.disbursed_at ? formatInstantDate(c.disbursed_at) : formatCivilDate(c.requested_at.slice(0, 10));
+  return `Crédito de ${formatUsd(c.principal_usd)} · ${date} · #${c.id.slice(0, 8).toUpperCase()}`;
+}
 
 /**
  * Reportar un abono (guía §10). La plataforma no cobra: valida con el banco, en la misma llamada,
@@ -24,7 +38,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * activo y monto ≤ deuda), para no gastar una consulta que va a fallar.
  */
 export default function ReportPayment() {
-  const params = useLocalSearchParams<{ loanId?: string }>();
+  // C4: «Pagar cuota» llega con el monto ya calculado (`amount`); «Abonar otro monto», sin él.
+  const params = useLocalSearchParams<{ loanId?: string; amount?: string; mode?: string }>();
   const { profile, refreshProfile } = useAuth();
   const [loans, setLoans] = useState<Loan[] | null>(null);
   const [loanId, setLoanId] = useState(params.loanId ?? '');
@@ -32,7 +47,7 @@ export default function ReportPayment() {
   const [debtOf, setDebtOf] = useState<{ loanId: string; amount: string } | null>(null);
   const debt = debtOf && debtOf.loanId === loanId ? debtOf.amount : null;
   const [banks, setBanks] = useState<Bank[]>([]);
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(params.amount ? formatAmount(params.amount) : '');
   const [reference, setReference] = useState('');
   const [paymentDate, setPaymentDate] = useState(todayInCaracas());
   const [payerBank, setPayerBank] = useState<Bank | null>(null);
@@ -42,6 +57,9 @@ export default function ReportPayment() {
   const [error, setError] = useState<{ msg: string; suggestUsd?: string } | null>(null);
   const [result, setResult] = useState<PaymentTransaction | null>(null);
   const pay = profile?.payment_destination ?? null;
+  const selectedLoan = loans?.find((c) => c.id === loanId) ?? null;
+  // El crédito al que va el pago (QA M7), para el formulario y el comprobante.
+  const [paidLoan, setPaidLoan] = useState<Loan | null>(null);
   const payBankName = banks.find((b) => b.code === pay?.bank_code)?.name;
 
   useEffect(() => {
@@ -94,7 +112,7 @@ export default function ReportPayment() {
           ? 'La fecha no puede ser futura.'
           : undefined,
       bank: payerBank ? undefined : 'Elige el banco desde el que pagaste.',
-      phone: isValidPhone(payerPhone) ? undefined : 'Debe ser un móvil venezolano (0412, 0414, 0416, 0424, 0426).',
+      phone: phoneError(payerPhone),
     };
     setErrors(next);
     setError(null);
@@ -109,6 +127,7 @@ export default function ReportPayment() {
         payer_bank_code: payerBank!.code,
         payer_account: normalizePhone(payerPhone),
       });
+      setPaidLoan(selectedLoan);
       setResult(r);
       // Cambian saldos, estados y cupo (§10.2).
       refreshProfile().catch(() => null);
@@ -142,8 +161,12 @@ export default function ReportPayment() {
             <T variant="h3" style={{ marginBottom: space.xs }}>
               Comprobante
             </T>
+            {paidLoan ? <Row label="Crédito" value={loanLabel(paidLoan)} /> : null}
             <Row label="Referencia que reportaste" value={result.provider_reference} />
             {result.bank_reference ? <Row label="Referencia del banco" value={result.bank_reference} /> : null}
+            <T variant="caption" color={colors.textMuted} style={{ marginTop: space.sm }}>
+              Te enviamos el comprobante por correo.
+            </T>
           </Card>
           {result.applied ? (
             <Card style={{ marginTop: space.md }}>
@@ -170,10 +193,9 @@ export default function ReportPayment() {
                   amount: formatUsd(result.amount_usd),
                   date: formatInstantDateTime(result.confirmed_at),
                   rows: [
+                    ...(paidLoan ? [{ label: 'Crédito', value: loanLabel(paidLoan) }] : []),
                     { label: 'Referencia que reportaste', value: result.provider_reference },
-                    ...(result.bank_reference
-                      ? [{ label: 'Referencia del banco', value: result.bank_reference }]
-                      : []),
+                    ...(result.bank_reference ? [{ label: 'Referencia del banco', value: result.bank_reference }] : []),
                     ...(result.applied
                       ? [
                           ...(toBig(result.applied.mora_usd).gt(0)
@@ -211,7 +233,10 @@ export default function ReportPayment() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Reportar un abono" subtitle="Paga por pago móvil y reporta la referencia" />
+      <OrangeHeader
+        title={params.mode === 'installment' ? 'Pagar cuota' : 'Reportar un abono'}
+        subtitle="Paga por pago móvil y reporta la referencia"
+      />
       <Screen edges={['bottom']}>
         {!pay ? (
           // Sin destino de pago no se ofrece abonar (§10.1).
@@ -268,7 +293,7 @@ export default function ReportPayment() {
                       color={loanId === c.id ? colors.primary : colors.textMuted}
                     />
                     <View style={{ flex: 1, marginLeft: space.sm }}>
-                      <T variant="label">{formatUsd(c.principal_usd)}</T>
+                      <T variant="label">{loanLabel(c)}</T>
                       <T variant="caption" color={colors.textMuted}>
                         {c.installments_count} cuotas · total {formatUsd(c.total_payable_usd)}
                       </T>
@@ -353,9 +378,10 @@ export default function ReportPayment() {
                     label="Teléfono desde el que pagaste"
                     icon="call-outline"
                     keyboardType="phone-pad"
+                    maxLength={12}
                     value={payerPhone}
-                    onChangeText={setPayerPhone}
-                    placeholder="0414 1234567"
+                    onChangeText={(v) => setPayerPhone(maskPhone(v))}
+                    placeholder="0414-1234567"
                     error={errors.phone}
                     hint="El pago móvil de origen (puede ser distinto al de cobro)."
                   />

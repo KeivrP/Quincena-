@@ -318,7 +318,7 @@ export function ProgressBar({
 }
 
 /**
- * Isotipo de Real ½: el «½» en esmeralda sobre un cuadrado redondeado, como el favicon del portal
+ * Isotipo de Rial ½: el «½» en esmeralda sobre un cuadrado redondeado, como el favicon del portal
  * (public/logo.svg). Es el ícono de la app; el logo en pantalla es <Wordmark />. `light` lo pone sobre blanco, para fondos azul marino.
  */
 export function Logo({ size = 64, light }: { size?: number; light?: boolean }) {
@@ -353,8 +353,8 @@ export function Logo({ size = 64, light }: { size?: number; light?: boolean }) {
 }
 
 /**
- * Logo de Real ½: el mismo del portal web (Displata-Portal, src/components/layout/Logo.tsx).
- * «Real ½» en Poppins Bold, interletrado -0.03em, azul marino y el «½» en esmeralda. `light` es
+ * Logo de Rial ½: el mismo del portal web (Displata-Portal, src/components/layout/Logo.tsx).
+ * «Rial ½» en Poppins Bold, interletrado -0.03em, azul marino y el «½» en esmeralda. `light` es
  * el tono inverso del portal: blanco, para fondos azul marino. Tamaños del portal: sm 20, md 24,
  * lg 36.
  */
@@ -372,7 +372,7 @@ export function Wordmark({ size = 'md', light }: { size?: 'sm' | 'md' | 'lg'; li
         color: light ? colors.white : colors.primary,
       }}
     >
-      Real <Text style={{ color: colors.accent }}>½</Text>
+      Rial <Text style={{ color: colors.accent }}>½</Text>
     </Text>
   );
 }

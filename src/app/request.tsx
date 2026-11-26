@@ -104,7 +104,8 @@ export default function RequestCredit() {
             status: 'disbursed',
             id: res.loan.id,
             amount: res.loan.principal_usd,
-            amount_bs: quote.total_payable_bs ?? '',
+            // C2: lo que RECIBIÓ en Bs (principal × tasa), no el total a pagar de la cotización
+            amount_bs: res.loan.principal_bs ?? '',
           },
         });
       } else {
@@ -230,7 +231,7 @@ export default function RequestCredit() {
                 totalFees={quote.total_fees_usd}
                 fees={quote.fees}
               />
-              <Row label="Tasa BCV" value={`Bs. ${quote.usd_to_bs_rate}`} />
+              <Row label="Tasa BCV" value={formatBs(quote.usd_to_bs_rate)} />
               {quote.installments[0] ? (
                 <Row label="Primera cuota" value={formatCivilDate(quote.installments[0].due_date)} />
               ) : null}
@@ -285,7 +286,7 @@ export default function RequestCredit() {
                         size={22}
                         color={colors.primary}
                       />
-                      <T style={{ flex: 1 }}>Acepto usar esta tasa (Bs. {quote.usd_to_bs_rate} por dólar)</T>
+                      <T style={{ flex: 1 }}>Acepto usar esta tasa ({formatBs(quote.usd_to_bs_rate)} por dólar)</T>
                     </Pressable>
                   ) : null}
                 </View>

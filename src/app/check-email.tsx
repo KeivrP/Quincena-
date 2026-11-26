@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import { Illustration } from '../components/Illustration';
 import { Button, Card, OrangeHeader, Screen, T } from '../components/ui';
+import { BRAND } from '../config/brand';
 import { colors, space } from '../theme';
 
 // Activación de cuenta nueva: no hay código que teclear. RRHH te carga y te llega un correo
@@ -10,7 +11,7 @@ const STEPS = [
   [
     'mail-unread',
     'Busca el correo de bienvenida',
-    'Te lo envía DisGlobal cuando RRHH te registra. Revisa también "No deseado".',
+    `Te lo envía ${BRAND.name} cuando RRHH te registra. Revisa también "No deseado".`,
   ],
   ['key', 'Copia tu contraseña temporal', 'Es válida por 7 días. Si venció, usa "Olvidé mi contraseña".'],
   ['log-in', 'Inicia sesión y crea la tuya', 'Te pediremos una contraseña nueva antes de continuar.'],
@@ -60,8 +61,14 @@ export default function CheckEmail() {
           style={{ marginTop: space.lg }}
           onPress={() => router.replace('/login')}
         />
+        <Button
+          title="Reenviar correo de bienvenida"
+          variant="ghost"
+          style={{ marginTop: space.sm }}
+          onPress={() => router.push('/resend-activation')}
+        />
         <T variant="caption" color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.md }}>
-          ¿No te llegó nada? Pide a RRHH de tu empresa que confirme tu correo.
+          ¿Sigue sin llegar? Pide a RRHH de tu empresa que confirme tu correo.
         </T>
       </Screen>
     </View>

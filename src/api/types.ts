@@ -192,6 +192,10 @@ export interface LoanInstallment {
   mora_accrued_usd: Money;
   mora_paid_usd: Money;
   outstanding_usd: Money;
+  /** Lo que falta de capital, interés/comisión y mora en ESTA cuota (suman outstanding_usd). */
+  outstanding_principal_usd?: Money;
+  outstanding_interest_or_fee_usd?: Money;
+  outstanding_mora_usd?: Money;
   overdue_since: string | null;
   paid_at: string | null;
   /** Último día SIN mora de esta cuota; `null` si el préstamo no tiene gracia. Solo en el detalle. */
@@ -212,6 +216,8 @@ export interface Loan {
   rate_percent_snapshot: Money;
   payment_frequency_snapshot: 'weekly' | 'biweekly' | 'monthly';
   fx_rate_at_disbursement: Money | null;
+  /** Lo que el trabajador recibió en Bs (principal × tasa del desembolso); `null` si no se desembolsó. */
+  principal_bs?: Money | null;
   fx_rate_date: string | null;
   requested_at: string;
   disbursed_at: string | null;

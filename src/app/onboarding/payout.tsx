@@ -8,7 +8,14 @@ import { useAuth } from '../../auth/AuthProvider';
 import { BankPicker } from '../../components/BankPicker';
 import { Steps } from '../../components/Steps';
 import { Banner, Button, Card, Field, OrangeHeader, Screen } from '../../components/ui';
-import { isValidCedula, isValidPhone, normalizeCedula, normalizePhone } from '../../lib/validators';
+import {
+  isValidCedula,
+  isValidPhone,
+  maskPhone,
+  normalizeCedula,
+  normalizePhone,
+  phoneError,
+} from '../../lib/validators';
 import { confirmSensitiveAction } from '../../security/device';
 import { colors, space } from '../../theme';
 
@@ -26,13 +33,21 @@ export default function Payout() {
   const [error, setError] = useState<string | null>(null);
   // Lo ya registrado: si se reenvían los mismos datos, el servidor no pide contraseña (§6.3).
   const [saved, setSaved] = useState<{ bank_code: string; phone: string; national_id: string } | null>(null);
+  // Banco guardado que ya no está en la lista oficial (p. ej. el BOD 0116; QA C5): se avisa y se pide otro.
+  const [retiredBank, setRetiredBank] = useState<string | null>(null);
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const phoneProblem = phoneError(phone);
 
   const loadCurrent = useCallback(async (list: Bank[]) => {
     try {
       const current = await appApi.payoutAccount();
-      if (current.phone) setPhone(current.phone);
+      if (current.phone) setPhone(maskPhone(current.phone));
       if (current.national_id) setCedula(current.national_id);
-      if (current.bank_code) setBank(list.find((x) => x.code === current.bank_code) ?? null);
+      if (current.bank_code) {
+        const found = list.find((x) => x.code === current.bank_code) ?? null;
+        setBank(found);
+        setRetiredBank(found ? null : current.bank_code);
+      }
       if (current.registered && current.bank_code && current.phone && current.national_id)
         setSaved({ bank_code: current.bank_code, phone: current.phone, national_id: current.national_id });
     } catch {
@@ -53,7 +68,7 @@ export default function Payout() {
   const submit = async () => {
     const errs: Record<string, string | null | undefined> = {
       bank: bank ? null : 'Selecciona un banco.',
-      phone: isValidPhone(phone) ? null : 'Debe ser un móvil venezolano (0412, 0414, 0416, 0424, 0426).',
+      phone: phoneProblem ?? null,
       cedula: isValidCedula(cedula) ? null : 'Formato: V12345678.',
     };
     if (!errs.cedula && profile?.national_id && normalizeCedula(cedula) !== normalizeCedula(profile.national_id)) {
@@ -67,6 +82,7 @@ export default function Payout() {
         normalizePhone(saved.phone) !== normalizePhone(phone) ||
         normalizeCedula(saved.national_id) !== normalizeCedula(cedula));
     if (editing && changed && !currentPassword) errs.currentPassword = 'Escribe tu contraseña actual.';
+    setPhoneTouched(true);
     setErrors(errs);
     if (Object.values(errs).some(Boolean)) return;
     setError(null);
@@ -119,15 +135,37 @@ export default function Payout() {
           </View>
         ) : null}
         <Card>
-          <BankPicker banks={banks} value={bank} onChange={setBank} error={errors.bank} />
+          {retiredBank && !bank ? (
+            <View style={{ marginBottom: space.md }}>
+              <Banner
+                tone="warning"
+                message={`Tu banco registrado (${retiredBank}) ya no está disponible. Elige otro banco para seguir cobrando.`}
+              />
+            </View>
+          ) : null}
+          <BankPicker
+            banks={banks}
+            value={bank}
+            onChange={(b) => {
+              setBank(b);
+              setErrors((prev) => ({ ...prev, bank: null }));
+            }}
+            error={errors.bank}
+          />
           <Field
             label="Teléfono de pago móvil"
             icon="phone-portrait-outline"
-            placeholder="0414 1234567"
+            placeholder="0414-1234567"
             keyboardType="phone-pad"
+            maxLength={12}
             value={phone}
-            onChangeText={setPhone}
-            error={errors.phone}
+            onChangeText={(v) => {
+              setPhone(maskPhone(v));
+              if (v.replace(/D/g, '').length >= 11) setPhoneTouched(true);
+            }}
+            onBlur={() => setPhoneTouched(true)}
+            // El error queda visible mientras el número siga mal (QA C6/M8)
+            error={errors.phone && !phoneProblem ? null : phoneTouched ? phoneProblem : errors.phone}
           />
           <Field
             label="Cédula"
@@ -162,7 +200,13 @@ export default function Payout() {
               />
             </View>
           ) : null}
-          <Button title={editing ? 'Guardar cambios' : 'Guardar y empezar'} onPress={submit} loading={loading} />
+          <Button
+            title={editing ? 'Guardar cambios' : 'Guardar y empezar'}
+            onPress={submit}
+            loading={loading}
+            // No se habilita mientras el teléfono o el banco no sean válidos (QA C6/M8)
+            disabled={!bank || !isValidPhone(phone)}
+          />
         </Card>
         <View style={{ marginTop: space.md }}>
           <Banner

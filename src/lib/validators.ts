@@ -7,6 +7,26 @@ export function normalizePhone(input: string): string {
   return digits;
 }
 
+/**
+ * Máscara del teléfono móvil mientras se escribe (informe de QA, C6/M8): solo dígitos, como máximo
+ * 11, con el guion tras el prefijo: "04141234567" → "0414-1234567". Un "58…" se pasa a "0…".
+ */
+export function maskPhone(input: string): string {
+  const d = normalizePhone(input).slice(0, 11);
+  return d.length > 4 ? `${d.slice(0, 4)}-${d.slice(4)}` : d;
+}
+
+/** Mensaje del teléfono inválido; `undefined` si es válido. Vacío también es inválido. */
+export function phoneError(input: string): string | undefined {
+  const p = normalizePhone(input);
+  if (!p) return 'Escribe tu número de pago móvil.';
+  if (p.length >= 4 && !MOBILE_PREFIXES.includes(p.slice(0, 4))) {
+    return 'El número debe empezar por 0412, 0414, 0416, 0424 o 0426.';
+  }
+  if (p.length !== 11) return 'El número debe tener 11 dígitos (ej. 0414-1234567).';
+  return undefined;
+}
+
 export function isValidPhone(input: string): boolean {
   const p = normalizePhone(input);
   return p.length === 11 && MOBILE_PREFIXES.includes(p.slice(0, 4));
@@ -32,7 +52,29 @@ export function isValidEmail(input: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.trim());
 }
 
-export const PASSWORD_RULES = ['Al menos 8 caracteres', 'Una mayúscula', 'Una minúscula', 'Un número'] as const;
+export const DIGIT_RUN_RULE = 'Sin 4 números repetidos o seguidos (1111, 1234)';
+
+export const PASSWORD_RULES = [
+  'Al menos 8 caracteres',
+  'Una mayúscula',
+  'Una minúscula',
+  'Un número',
+  DIGIT_RUN_RULE,
+] as const;
+
+/**
+ * 4 o más números iguales o en secuencia (ascendente o descendente) seguidos: 1111, 1234, 4321
+ * (informe de QA, D7). Misma lógica que el backend.
+ */
+export function hasWeakDigitRun(value: string): boolean {
+  for (let i = 0; i + 4 <= value.length; i++) {
+    const chunk = value.slice(i, i + 4);
+    if (!/^[0-9]{4}$/.test(chunk)) continue;
+    const steps = new Set([1, 2, 3].map((j) => Number(chunk[j]) - Number(chunk[j - 1])));
+    if (steps.size === 1 && [0, 1, -1].includes([...steps][0])) return true;
+  }
+  return false;
+}
 
 /**
  * Política única de contraseñas del servidor (guía §4.5): 8 a 128 caracteres, con minúscula,
@@ -46,6 +88,7 @@ export function passwordIssues(pw: string): string[] {
   if (!/[A-Z]/.test(pw)) issues.push('Una mayúscula');
   if (!/[a-z]/.test(pw)) issues.push('Una minúscula');
   if (!/\d/.test(pw)) issues.push('Un número');
+  if (hasWeakDigitRun(pw)) issues.push(DIGIT_RUN_RULE);
   if (pw.length > 0 && pw !== pw.trim()) issues.push('Sin espacios al inicio ni al final');
   return issues;
 }
