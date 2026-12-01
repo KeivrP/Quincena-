@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
@@ -31,12 +32,7 @@ export function StatusChip({ label, tone, style }: { label: string; tone: Tone; 
 export function RialMark({ height = 20, style }: { height?: number; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ alignItems: 'center' }, style]}>
-      <Image
-        source={RIAL_R}
-        style={{ height, width: height * 2.6 }}
-        resizeMode="contain"
-        accessibilityLabel="Rial ½"
-      />
+      <Image source={RIAL_R} style={{ height, width: height * 2.6 }} resizeMode="contain" accessibilityLabel="Rial ½" />
     </View>
   );
 }
@@ -51,7 +47,7 @@ export function BackButton({ onPress, label = 'Volver' }: { onPress?: () => void
       hitSlop={6}
       style={({ pressed }) => [styles.back, pressed && { opacity: 0.7 }]}
     >
-      <Text style={styles.backText}>‹</Text>
+      <Ionicons name="chevron-back" size={20} color={palette.tinta} />
     </Pressable>
   );
 }

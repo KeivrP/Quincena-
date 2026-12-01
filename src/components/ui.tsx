@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BRAND } from '../config/brand';
-import { colors, fonts, radius, shadow, space } from '../theme';
+import { colors, fonts, palette, radius, space } from '../theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -81,7 +81,11 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-/** Cabecera naranja con esquinas redondeadas, como en el Figma. */
+/**
+ * Cabecera de las pantallas secundarias. Conserva el nombre histórico, pero ya sigue «Vive la
+ * experiencia Rial»: sin bloque de color, botón redondo blanco para volver y el título en tinta, igual
+ * que en Pagar y Usar mi línea.
+ */
 export function OrangeHeader({
   title,
   subtitle,
@@ -99,22 +103,24 @@ export function OrangeHeader({
     <SafeAreaView edges={['top']} style={styles.header}>
       <View style={styles.headerRow}>
         {back ? (
-          <Pressable hitSlop={12} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-            <Ionicons name="arrow-back" size={22} color={colors.white} />
+          <Pressable
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Volver"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            style={styles.headerBack}
+          >
+            <Ionicons name="chevron-back" size={20} color={palette.tinta} />
           </Pressable>
-        ) : (
-          <View style={{ width: 22 }} />
-        )}
-        <T variant="h3" color={colors.white} style={{ flex: 1, marginLeft: space.md }}>
-          {title}
-        </T>
+        ) : null}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle} accessibilityRole="header">
+            {title}
+          </Text>
+          {subtitle ? <Text style={styles.headerSub}>{subtitle}</Text> : null}
+        </View>
         {right}
       </View>
-      {subtitle ? (
-        <T color={colors.onPrimaryMuted} style={{ marginTop: space.xs, marginLeft: 22 + space.md }}>
-          {subtitle}
-        </T>
-      ) : null}
       {children}
     </SafeAreaView>
   );
@@ -394,18 +400,22 @@ export function EmptyState({ icon, title, message }: { icon: IconName; title: st
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: space.md, ...shadow },
-  header: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: space.md,
-    paddingBottom: space.lg,
-    borderBottomLeftRadius: radius.xl,
-    borderBottomRightRadius: radius.xl,
+  card: { backgroundColor: colors.card, borderRadius: 18, padding: space.md },
+  header: { backgroundColor: palette.fondo, paddingHorizontal: space.md, paddingBottom: 4 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: space.sm },
+  headerBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: palette.blanco,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerRow: { flexDirection: 'row', alignItems: 'center', paddingTop: space.sm },
+  headerTitle: { fontFamily: fonts.extrabold, fontSize: 16, color: palette.tinta },
+  headerSub: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.texto },
   button: {
     height: 52,
-    borderRadius: radius.md,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: space.lg,

@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
@@ -58,7 +59,7 @@ export function ScreenTitle({
           hitSlop={6}
           style={styles.back}
         >
-          <Text style={styles.backText}>‹</Text>
+          <Ionicons name="chevron-back" size={20} color={palette.tinta} />
         </Pressable>
       ) : null}
       <Text style={[styles.title, large && styles.titleLarge]} accessibilityRole="header">

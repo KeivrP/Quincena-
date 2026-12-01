@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Bank } from '../../../api/types';
@@ -43,7 +44,7 @@ export function BankField({
         >
           {chosen ? `${chosen.name} (${chosen.code})` : value ? `Banco ${value}` : 'Elige tu banco'}
         </Text>
-        <Text style={styles.chev}>⌄</Text>
+        <Ionicons name="chevron-down" size={18} color={palette.apagado} />
       </Pressable>
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -56,11 +57,11 @@ export function BankField({
             accessibilityLabel="Cerrar"
             style={styles.close}
           >
-            <Text style={styles.closeText}>✕</Text>
+            <Ionicons name="close" size={20} color={palette.texto} />
           </Pressable>
         </View>
         <View style={styles.search}>
-          <Text style={styles.searchIcon}>⌕</Text>
+          <Ionicons name="search" size={18} color={palette.apagado} />
           <TextInput
             value={q}
             onChangeText={setQ}
@@ -91,7 +92,7 @@ export function BankField({
               >
                 <Text style={styles.code}>{item.code}</Text>
                 <Text style={styles.name}>{item.name}</Text>
-                <Text style={styles.check}>{on ? '✓' : ''}</Text>
+                {on ? <Ionicons name="checkmark" size={20} color={palette.azul} /> : null}
               </Pressable>
             );
           }}

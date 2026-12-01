@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { toBig, type Money } from '../../../lib/money';
@@ -83,7 +84,7 @@ export function PaymentDone({ data, onDone }: { data: DoneData; onDone: () => vo
       <RialMark height={20} />
       <View style={styles.head} accessible accessibilityRole="header">
         <View style={styles.check}>
-          <Text style={styles.checkText}>✓</Text>
+          <Ionicons name="checkmark" size={46} color={palette.verdeOscuro} />
         </View>
         <Text style={styles.title}>{clear ? '¡Terminaste de pagar!' : `Pagaste ${formatBs(data.paidBs)}`}</Text>
         <Text style={styles.sub}>

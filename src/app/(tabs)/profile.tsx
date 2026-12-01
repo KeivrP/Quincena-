@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -366,7 +367,7 @@ function Item({ title, sub, onPress, last }: { title: string; sub: string; onPre
         <Text style={styles.itemTitle}>{title}</Text>
         <Text style={styles.small}>{sub}</Text>
       </View>
-      <Text style={styles.chev}>›</Text>
+      <Ionicons name="chevron-forward" size={18} color={palette.apagado} />
     </Pressable>
   );
 }
