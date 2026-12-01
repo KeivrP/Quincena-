@@ -45,6 +45,7 @@ export function RialTile() {
         style={StyleSheet.absoluteFill}
       />
       <View style={styles.glow} />
+      <View style={styles.shadow} />
       <Animated.View style={[styles.logo, { opacity: appear, transform: [{ scale }] }]}>
         {Array.from({ length: DEPTH }, (_, i) => (
           <Image
@@ -52,7 +53,7 @@ export function RialTile() {
             source={R_BLANCO}
             resizeMode="contain"
             style={[
-              StyleSheet.absoluteFill,
+              styles.layer,
               {
                 tintColor: layerColor(i),
                 transform: [{ translateX: (DEPTH - i) * 0.9 }, { translateY: (DEPTH - i) * 1.1 }],
@@ -60,9 +61,8 @@ export function RialTile() {
             ]}
           />
         ))}
-        <Image source={R_BLANCO} resizeMode="contain" style={[StyleSheet.absoluteFill, { tintColor: '#F4F7FF' }]} />
+        <Image source={R_BLANCO} resizeMode="contain" style={[styles.layer, { tintColor: '#F4F7FF' }]} />
       </Animated.View>
-      <View style={styles.shadow} />
       <Text style={styles.caption}>TU MEDIO PARA AVANZAR</Text>
     </View>
   );
@@ -91,6 +91,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(110,160,255,0.22)',
   },
   logo: { width: 214, height: 127, marginTop: -26 },
+  // Tamaño explícito: en Android, absoluteFill dibuja la imagen en su tamaño natural (659×391)
+  layer: { position: 'absolute', top: 0, left: 0, width: 214, height: 127 },
   shadow: {
     position: 'absolute',
     top: '68%',
