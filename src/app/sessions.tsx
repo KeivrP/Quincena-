@@ -1,28 +1,29 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { messageFor } from '../api/errors';
 import { appApi } from '../api/endpoints';
 import type { DeviceSession } from '../api/types';
-import { Banner, Button, Card, OrangeHeader, Pill, Screen, T } from '../components/ui';
+import { Toast, useToast } from '../components/rial';
+import { InfoNote, PillButton, RialMark, ScreenTitle, partStyles } from '../components/rial/pagar/parts';
 import { formatInstantDateTime } from '../lib/validators';
-import { colors, space } from '../theme';
+import { fonts, palette } from '../theme';
 
 /** "RialMedio/1.2.0 (Android 14; SM-A145M)" → "Android 14 · SM-A145M". */
 function deviceName(ua: string | null): string {
-  if (!ua) return 'Dispositivo desconocido';
+  if (!ua) return 'Dispositivo sin nombre';
   const m = ua.match(/\(([^)]+)\)/);
   return m ? m[1].replace(/;\s*/g, ' · ') : ua;
 }
 
 /**
- * Dispositivos con sesión abierta (guía §4.8). Solo existe "cerrar todas las demás": no hay cierre
- * de una sesión individual. `last_seen_at` se actualiza al iniciar sesión y en cada renovación.
+ * Dispositivos con la sesión abierta (guía §4.8). Solo existe «cerrar todas las demás»: no hay
+ * cierre de una sesión suelta. `last_seen_at` se actualiza al entrar y en cada renovación.
  */
 export default function Sessions() {
+  const toast = useToast();
   const [items, setItems] = useState<DeviceSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
 
   const load = useCallback(async () => {
@@ -51,13 +52,12 @@ export default function Sessions() {
 
   const revoke = async () => {
     setRevoking(true);
-    setNote(null);
     try {
       const { revoked_count } = await appApi.revokeOtherSessions();
-      setNote(
+      toast.show(
         revoked_count
-          ? `Cerramos la sesión en ${revoked_count} dispositivo${revoked_count === 1 ? '' : 's'}.`
-          : 'No había sesiones abiertas en otros dispositivos.',
+          ? `Cerramos tu sesión en ${revoked_count} ${revoked_count === 1 ? 'teléfono' : 'teléfonos'}`
+          : 'No había sesiones en otros teléfonos',
       );
       await load();
     } catch (e) {
@@ -67,64 +67,70 @@ export default function Sessions() {
     }
   };
 
-  const confirmRevoke = () => {
-    if (Platform.OS === 'web') return revoke();
-    Alert.alert('Cerrar las demás sesiones', 'Se cerrará tu cuenta en todos los otros teléfonos. Este sigue abierto.', [
+  const confirmRevoke = () =>
+    Alert.alert('Cerrar sesión en los demás', 'Tu cuenta se cierra en todos los otros teléfonos. Este sigue abierto.', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Cerrar sesiones', style: 'destructive', onPress: revoke },
+      { text: 'Cerrar sesiones', style: 'destructive', onPress: () => void revoke() },
     ]);
-  };
 
   const others = items?.filter((s) => !s.is_current).length ?? 0;
+  const sorted = items ? [...items].sort((a, b) => Number(b.is_current) - Number(a.is_current)) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Dispositivos conectados" subtitle="Dónde está abierta tu cuenta" />
-      <Screen edges={['bottom']}>
-        {error ? <Banner tone="error" message={error} /> : null}
-        {note ? <Banner tone="success" message={note} /> : null}
-        {!items && !error ? <ActivityIndicator color={colors.primary} style={{ marginTop: space.xl }} /> : null}
-        {items ? (
-          <Card style={{ paddingVertical: space.xs, marginTop: space.sm }}>
-            {items.map((s, k) => (
-              <View
-                key={s.family_id}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingVertical: space.sm,
-                  borderBottomWidth: k === items.length - 1 ? 0 : 1,
-                  borderBottomColor: colors.border,
-                }}
-              >
-                <Ionicons name="phone-portrait-outline" size={22} color={colors.primary} />
-                <View style={{ flex: 1, marginLeft: space.sm }}>
-                  <T variant="label">{deviceName(s.user_agent)}</T>
-                  <T variant="caption" color={colors.textMuted}>
-                    Última actividad {formatInstantDateTime(s.last_seen_at)}
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <ScrollView contentContainerStyle={partStyles.screen}>
+        <RialMark />
+        <ScreenTitle title="Dispositivos conectados" />
+        <Text style={styles.small}>Dónde está abierta tu cuenta de Rial ½.</Text>
+
+        {error ? <InfoNote tone="error">{error}</InfoNote> : null}
+        {!items && !error ? <ActivityIndicator color={palette.azul} style={{ marginTop: 32 }} /> : null}
+
+        {sorted ? (
+          <View style={styles.block}>
+            {sorted.map((s, k) => (
+              <View key={s.family_id} style={[styles.row, k < sorted.length - 1 && styles.line]}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.name}>{deviceName(s.user_agent)}</Text>
+                  <Text style={styles.small}>
+                    Activo el {formatInstantDateTime(s.last_seen_at)}
                     {s.ip ? ` · IP ${s.ip}` : ''}
-                  </T>
+                  </Text>
                 </View>
-                {s.is_current ? <Pill label="Este teléfono" tone="brand" /> : null}
+                {s.is_current ? (
+                  <View style={styles.chip}>
+                    <Text style={styles.chipText}>Este teléfono</Text>
+                  </View>
+                ) : null}
               </View>
             ))}
-          </Card>
+          </View>
         ) : null}
+
         {items ? (
-          <Button
+          <PillButton
             title="Cerrar sesión en los demás"
-            icon="log-out-outline"
             variant="outline"
-            style={{ marginTop: space.lg }}
+            height={48}
             disabled={others === 0}
             loading={revoking}
             onPress={confirmRevoke}
           />
         ) : null}
-        <T variant="caption" color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.sm }}>
-          Si no reconoces un dispositivo, cierra las demás sesiones y cambia tu contraseña.
-        </T>
-      </Screen>
-    </View>
+        <Text style={styles.small}>Si no reconoces un teléfono, cierra las demás sesiones y cambia tu contraseña.</Text>
+      </ScrollView>
+      <Toast message={toast.message} />
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: palette.fondo },
+  small: { fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17.5, color: palette.texto },
+  block: { borderRadius: 20, backgroundColor: palette.blanco, paddingHorizontal: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14 },
+  line: { borderBottomWidth: 1, borderBottomColor: '#EEF0F4' },
+  name: { fontFamily: fonts.bold, fontSize: 14, color: palette.tinta },
+  chip: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: palette.azulSuave },
+  chipText: { fontFamily: fonts.extrabold, fontSize: 12, color: palette.azul },
+});
