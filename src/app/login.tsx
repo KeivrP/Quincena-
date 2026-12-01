@@ -1,138 +1,92 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { ApiError, messageFor } from '../api/errors';
-import { takeSessionEndReason } from '../api/client';
-import { USE_MOCK } from '../api/config';
-import { useAuth } from '../auth/AuthProvider';
-import { Banner, Button, Field, T, Wordmark } from '../components/ui';
-import { isValidEmail } from '../lib/validators';
-import { colors, radius, shadow, space } from '../theme';
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LoginForm } from '../components/rial/entrada/AuthForms';
+import { TextLink } from '../components/rial/entrada';
+import { fonts, palette, shadows } from '../theme';
 
+const RIAL_BLANCO = require('../../assets/rial/rial-blanco.png');
+
+/**
+ * Iniciar sesión (INFO.login): encabezado azul con la marca Rial ½, el formulario en una superficie
+ * que se monta sobre él y, si la huella está activa, «Entrar con huella». Abajo, para quien llega
+ * por primera vez: «Activar mi cuenta» y «Reenviar correo de bienvenida».
+ */
 export default function Login() {
-  const { signIn } = useAuth();
-  const [email, setEmail] = useState(USE_MOCK ? 'maria.perez@demo.com' : '');
-  const [password, setPassword] = useState(USE_MOCK ? 'Temporal123' : '');
-  const [loading, setLoading] = useState(false);
-  // Si la sesión se cerró sola (cuenta desactivada, sesión revocada…), se dice por qué (guía §4.7).
-  const [error, setError] = useState<{ msg: string; reason?: string } | null>(() => {
-    const reason = takeSessionEndReason();
-    return reason ? { msg: messageFor(new ApiError(401, { extra: { reason } })), reason } : null;
-  });
-
-  const submit = async () => {
-    if (!isValidEmail(email)) return setError({ msg: 'Escribe un correo válido.' });
-    if (!password) return setError({ msg: 'Escribe tu contraseña.' });
-    setLoading(true);
-    setError(null);
-    try {
-      await signIn(email, password);
-      router.replace('/');
-    } catch (e) {
-      setError({ msg: messageFor(e), reason: e instanceof ApiError ? e.reason : undefined });
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const insets = useSafeAreaInsets();
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <View style={styles.orange} />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={{ padding: space.lg }} keyboardShouldPersistTaps="handled">
-            <View style={{ alignItems: 'center', marginTop: space.lg, marginBottom: space.lg }}>
-              <Wordmark size="lg" light />
-              <T variant="h1" color={colors.white} style={{ marginTop: space.md }}>
-                Bienvenido
-              </T>
-              <T color={colors.onPrimaryMuted}>Ingresa para ver tu cupo disponible</T>
-            </View>
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: palette.fondo }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + 22 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <LinearGradient
+          colors={[palette.azul, palette.azulProfundo]}
+          start={{ x: 0.15, y: 0 }}
+          end={{ x: 0.85, y: 1 }}
+          style={[styles.header, { paddingTop: insets.top + 18 }]}
+        >
+          <Image source={RIAL_BLANCO} style={styles.logo} resizeMode="contain" accessibilityLabel="Rial ½" />
+          <View style={{ gap: 4 }}>
+            <Text style={styles.title} accessibilityRole="header">
+              Hola de nuevo
+            </Text>
+            <Text style={styles.subtitle}>Entra para ver tu línea de crédito</Text>
+          </View>
+        </LinearGradient>
 
-            <View style={styles.card}>
-              <T variant="h2" style={{ marginBottom: space.md }}>
-                Iniciar sesión
-              </T>
-              {error ? (
-                <View style={{ marginBottom: space.md }}>
-                  <Banner tone="error" message={error.msg} />
-                </View>
-              ) : null}
-              <Field
-                label="Correo"
-                icon="mail-outline"
-                placeholder="tucorreo@empresa.com"
-                autoCapitalize="none"
-                autoComplete="email"
-                keyboardType="email-address"
-                value={email}
-                onChangeText={setEmail}
-              />
-              <Field
-                label="Contraseña"
-                icon="lock-closed-outline"
-                placeholder="••••••••"
-                secure
-                autoComplete="password"
-                value={password}
-                onChangeText={setPassword}
-                onSubmitEditing={submit}
-              />
-              <T
-                variant="label"
-                color={colors.primary}
-                style={{ alignSelf: 'flex-end', marginBottom: space.lg }}
-                onPress={() => router.push({ pathname: '/forgot-password', params: { email } })}
-              >
-                ¿Olvidaste tu contraseña?
-              </T>
-              <Button title="Entrar" onPress={submit} loading={loading} />
-              {error?.reason === 'temporary_password_expired' ? (
-                <Button
-                  title="Crear contraseña nueva"
-                  variant="outline"
-                  style={{ marginTop: space.sm }}
-                  onPress={() => router.push({ pathname: '/forgot-password', params: { email } })}
-                />
-              ) : null}
-            </View>
+        <View style={styles.card}>
+          <LoginForm />
+        </View>
 
-            <T
-              variant="label"
-              color={colors.textMuted}
-              style={{ textAlign: 'center', marginTop: space.lg }}
-              onPress={() =>
-                router.push({ pathname: '/resend-activation', params: isValidEmail(email) ? { email } : {} })
-              }
+        <View style={styles.footer}>
+          <View style={styles.firstTime}>
+            <Text style={styles.footerText}>¿Primera vez? </Text>
+            <Pressable
+              accessibilityRole="link"
+              hitSlop={8}
+              onPress={() => router.push({ pathname: '/welcome', params: { abrir: 'activar' } })}
             >
-              ¿No te llegó la contraseña temporal?{' '}
-              <T variant="label" color={colors.primary}>
-                Reenviar correo de bienvenida
-              </T>
-            </T>
-            {USE_MOCK ? (
-              <T variant="caption" color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.md }}>
-                Modo demo: datos simulados, sin conexión al servidor.
-              </T>
-            ) : null}
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </View>
+              <Text style={styles.footerLink}>Activar mi cuenta</Text>
+            </Pressable>
+          </View>
+          <TextLink
+            title="Reenviar correo de bienvenida"
+            tone="texto"
+            underline
+            onPress={() => router.push('/resend-activation')}
+          />
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  orange: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 340,
-    backgroundColor: colors.primary,
-    borderBottomLeftRadius: 36,
-    borderBottomRightRadius: 36,
+  header: {
+    paddingHorizontal: 22,
+    paddingBottom: 64,
+    gap: 14,
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
   },
-  card: { backgroundColor: colors.white, borderRadius: radius.xl, padding: space.lg, ...shadow },
+  logo: { height: 28, width: 96 },
+  title: { fontFamily: fonts.extrabold, fontSize: 26, letterSpacing: -0.78, color: palette.blanco },
+  subtitle: { fontFamily: fonts.regular, fontSize: 14, color: '#E2E9FF' },
+  card: {
+    marginTop: -44,
+    marginHorizontal: 16,
+    padding: 18,
+    borderRadius: 24,
+    backgroundColor: palette.blanco,
+    ...shadows.float,
+  },
+  footer: { marginTop: 'auto', paddingTop: 18, paddingHorizontal: 22, alignItems: 'center', gap: 8 },
+  firstTime: { flexDirection: 'row', alignItems: 'center' },
+  footerText: { fontFamily: fonts.regular, fontSize: 14, color: palette.texto },
+  footerLink: { fontFamily: fonts.extrabold, fontSize: 14, color: palette.azul },
 });

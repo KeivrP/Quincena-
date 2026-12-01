@@ -5,10 +5,27 @@ import { authApi, appApi } from '../api/endpoints';
 import { ApiError } from '../api/errors';
 import { clearSession, loadSession, saveSession } from '../api/tokens';
 import type { Profile } from '../api/types';
+import { forgetTemporaryPassword } from '../components/rial/entrada/pendingActivation';
+import { signOutFlow, wantsForget, type SignOutOptions } from '../components/rial/entrada/signOutFlow';
+import { cacheOnboardingPromotions, cachedBranding, syncBranding, type CachedBranding } from '../lib/branding';
 import { secureStorage } from '../lib/storage';
+import * as biometricLogin from '../security/biometricLogin';
 import type { SessionOrigin } from '../security/inactivity';
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
+
+/**
+ * Cerrar sesión (contrato para Perfil y el resto de la app):
+ *
+ * - `signOut()`: «Cerrar sesión». Con la huella activa, la sesión se ESTACIONA detrás de la biometría
+ *   (`biometricLogin.parkSession`) para volver con «Entrar con huella»; sin huella, o si no se pudo
+ *   estacionar, hace el logout normal (`/auth/logout`).
+ * - `signOut({ forget: true })`: «Cerrar sesión en este teléfono». SIEMPRE revoca la sesión en el
+ *   servidor, apaga la huella y borra la marca y las promociones guardadas.
+ */
+export type { SignOutOptions };
+
+export type BiometricSignInStatus = 'signed_in' | 'cancelled' | 'unavailable' | 'expired';
 
 interface AuthState {
   status: Status;
@@ -16,8 +33,13 @@ interface AuthState {
   mustChangePassword: boolean;
   /** Cómo empezó la sesión actual (ver security/inactivity.ts). */
   sessionOrigin: SessionOrigin;
-  signIn(email: string, password: string): Promise<void>;
-  signOut(): Promise<void>;
+  /** Marca de la empresa guardada en el teléfono (logo e isotipo como archivos locales). */
+  brand: CachedBranding | null;
+  /** Devuelve si el servidor exige cambiar la contraseña (activación con la temporal). */
+  signIn(email: string, password: string): Promise<{ mustChangePassword: boolean }>;
+  /** «Entrar con huella»: canjea la sesión estacionada. Solo `signed_in` deja la sesión abierta. */
+  signInWithBiometrics(): Promise<BiometricSignInStatus>;
+  signOut(options?: SignOutOptions): Promise<void>;
   refreshProfile(): Promise<Profile | null>;
   passwordChanged(): Promise<void>;
 }
@@ -40,6 +62,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [mustChangePassword, setMustChange] = useState(false);
   const [sessionOrigin, setSessionOrigin] = useState<SessionOrigin>('restored');
+  const [brand, setBrand] = useState<CachedBranding | null>(() => cachedBranding());
+
+  /**
+   * Pone al día la marca de la empresa y las promociones de bienvenida para las pantallas de antes
+   * del login (decisión D3). Las promociones exigen la contraseña ya cambiada. Nunca bloquea ni
+   * falla: si no hay red, queda lo guardado.
+   */
+  const syncBrandAssets = useCallback((p: Profile, must: boolean) => {
+    syncBranding(p.branding)
+      .then(setBrand)
+      .catch(() => undefined);
+    if (!must)
+      appApi
+        .promotions('onboarding')
+        .then(cacheOnboardingPromotions)
+        .catch(() => undefined);
+  }, []);
 
   const refreshProfile = useCallback(async () => {
     const p = await appApi.profile();
@@ -65,18 +104,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return setStatus('signedOut');
         }
         await setMust(me.must_change_password);
-        await refreshProfile();
+        const p = await refreshProfile();
+        syncBrandAssets(p, me.must_change_password);
         setStatus('signedIn');
       } catch {
         // Sin red al abrir: si hay sesión guardada seguimos; la pantalla mostrará el error.
         setStatus((await loadSession()) ? 'signedIn' : 'signedOut');
       }
     })();
-  }, [refreshProfile, setMust]);
+  }, [refreshProfile, setMust, syncBrandAssets]);
 
   useEffect(
     () =>
       onSessionExpired(() => {
+        forgetTemporaryPassword();
         setProfile(null);
         setStatus('signedOut');
       }),
@@ -92,15 +133,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [setMust],
   );
 
-  const signIn = useCallback(
-    async (email: string, password: string) => {
-      const pair = await authApi.login(email.trim().toLowerCase(), password);
-      await saveSession(pair);
+  /** Lo común a los dos inicios de sesión, una vez guardados los tokens. */
+  const finishSignIn = useCallback(
+    async (refreshToken: string | undefined) => {
       // El login NO trae must_change_password ni el rol: salen de /auth/me (guía §4.1).
       const me = await authApi.me();
       if (me.role !== 'employee') {
         try {
-          await authApi.logout(pair.refresh_token ?? '');
+          await authApi.logout(refreshToken ?? '');
         } catch {
           // igual se cierra localmente
         }
@@ -108,21 +148,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw notEmployeeError();
       }
       await setMust(me.must_change_password);
-      await refreshProfile();
+      const p = await refreshProfile();
+      syncBrandAssets(p, me.must_change_password);
       setSessionOrigin('login');
       setStatus('signedIn');
+      return { mustChangePassword: me.must_change_password };
     },
-    [refreshProfile, setMust],
+    [refreshProfile, setMust, syncBrandAssets],
   );
 
-  const signOut = useCallback(async () => {
-    const s = await loadSession();
-    try {
-      if (s) await authApi.logout(s.refreshToken);
-    } catch {
-      // Cerramos localmente aunque el servidor no responda (guía §4.3).
-    }
-    await clearSession();
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const pair = await authApi.login(email.trim().toLowerCase(), password);
+      await saveSession(pair);
+      return finishSignIn(pair.refresh_token ?? undefined);
+    },
+    [finishSignIn],
+  );
+
+  const signInWithBiometrics = useCallback(async (): Promise<BiometricSignInStatus> => {
+    const result = await biometricLogin.signInWithBiometrics();
+    if (result.status !== 'signed_in') return result.status;
+    await finishSignIn(result.session.refreshToken);
+    return 'signed_in';
+  }, [finishSignIn]);
+
+  const signOut = useCallback(async (options?: SignOutOptions) => {
+    await signOutFlow(options);
+    if (wantsForget(options)) setBrand(null);
     await secureStorage.remove(MUST_CHANGE_KEY);
     setProfile(null);
     setStatus('signedOut');
@@ -130,12 +183,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const passwordChanged = useCallback(async () => {
     await setMust(false);
-    await refreshProfile();
-  }, [refreshProfile, setMust]);
+    const p = await refreshProfile();
+    syncBrandAssets(p, false);
+  }, [refreshProfile, setMust, syncBrandAssets]);
 
   const value = useMemo(
-    () => ({ status, profile, mustChangePassword, sessionOrigin, signIn, signOut, refreshProfile, passwordChanged }),
-    [status, profile, mustChangePassword, sessionOrigin, signIn, signOut, refreshProfile, passwordChanged],
+    () => ({
+      status,
+      profile,
+      mustChangePassword,
+      sessionOrigin,
+      brand,
+      signIn,
+      signInWithBiometrics,
+      signOut,
+      refreshProfile,
+      passwordChanged,
+    }),
+    [
+      status,
+      profile,
+      mustChangePassword,
+      sessionOrigin,
+      brand,
+      signIn,
+      signInWithBiometrics,
+      signOut,
+      refreshProfile,
+      passwordChanged,
+    ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

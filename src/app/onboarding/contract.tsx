@@ -2,18 +2,20 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { USE_MOCK } from '../../api/config';
 import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import type { CreditAgreement } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { PdfViewer } from '../../components/PdfViewer';
-import { Steps } from '../../components/Steps';
-import { Banner, Button, Card, OrangeHeader, Screen, T } from '../../components/ui';
+import { confirmHaptic } from '../../components/rial';
+import { InlineError } from '../../components/rial/entrada/AuthForms';
+import { CONTRACT_POINTS, PillButton, StepHeader } from '../../components/rial/entrada';
 import { downloadPdf } from '../../lib/receipts';
-import { colors, radius, space } from '../../theme';
+import { authenticateWithDevice, canUseDeviceLock } from '../../security/device';
+import { fonts, palette } from '../../theme';
 
 function toHex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -37,17 +39,31 @@ async function downloadContract(url: string): Promise<Viewed> {
   return { url, base64, sha256 };
 }
 
+/**
+ * Paso 2 de 3, «Firma tu contrato» (INFO.reg): el contrato se lee DENTRO de la app (informe de QA,
+ * M1) y se firma con la huella. La huella confirma que firma el dueño del teléfono; lo que se envía
+ * al servidor no cambia (el hash del PDF mostrado). Sin huella ni PIN configurados, se firma con el
+ * botón solo.
+ */
 export default function ContractScreen() {
+  const insets = useSafeAreaInsets();
   const { refreshProfile } = useAuth();
   const [contract, setContract] = useState<CreditAgreement | null>(null);
   const [accepted, setAccepted] = useState(false);
-  const [opened, setOpened] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewed, setViewed] = useState<Viewed | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [hasLock, setHasLock] = useState(true);
+
+  useEffect(() => {
+    canUseDeviceLock()
+      .then(setHasLock)
+      .catch(() => setHasLock(false));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -76,7 +92,7 @@ export default function ContractScreen() {
     };
   }, []);
 
-  // M1: el contrato se lee DENTRO de la app. Cada apertura pide una URL fresca y descarga el PDF.
+  // Cada apertura pide una URL fresca y descarga el PDF.
   const open = async () => {
     setOpening(true);
     setError(null);
@@ -85,7 +101,6 @@ export default function ContractScreen() {
       if (!c) return;
       setViewed(await downloadContract(c.download_url));
       setViewerOpen(true);
-      setOpened(true);
     } catch (e) {
       setError(e instanceof ApiError ? messageFor(e) : 'No pudimos descargar el contrato. Revisa tu conexión.');
     } finally {
@@ -94,8 +109,15 @@ export default function ContractScreen() {
   };
 
   const sign = async () => {
-    setLoading(true);
+    if (!accepted) return;
     setError(null);
+    if (hasLock) {
+      setVerifying(true);
+      const ok = await authenticateWithDevice('Firma tu contrato con tu huella');
+      setVerifying(false);
+      if (!ok) return;
+    }
+    setSigning(true);
     try {
       const fresh = (await load()) ?? contract;
       if (!fresh) return;
@@ -106,11 +128,11 @@ export default function ContractScreen() {
         throw new Error('El documento cambió. Ábrelo de nuevo antes de firmar.');
       }
       await appApi.signCreditAgreement(hash);
+      confirmHaptic();
       await refreshProfile();
       router.replace('/');
     } catch (e) {
       // Los dos 409 (ya firmado / el documento cambió) llegan sin reason: se relee el contrato.
-      // Si ya está firmado se avanza; si no, hay que verlo de nuevo y firmar con clave nueva (§6.1).
       if (e instanceof ApiError && e.status === 409) {
         const now = await load();
         if (now?.signed) {
@@ -118,128 +140,99 @@ export default function ContractScreen() {
           router.replace('/');
           return;
         }
-        // El PDF cambió (p. ej. tras una actualización del contrato): no es un error del usuario.
-        // Se muestra la versión nueva para que la lea y firme (QA M1).
+        // El PDF cambió: no es un error del usuario. Se muestra la versión nueva (QA M1).
         setViewed(null);
-        setOpened(false);
         setNotice('El contrato se actualizó. Te mostramos la versión nueva: revísala y vuelve a firmar.');
         if (now) {
           try {
             setViewed(await downloadContract(now.download_url));
             setViewerOpen(true);
-            setOpened(true);
           } catch {
-            // Si no baja, queda el botón «Leer contrato»
+            // Si no baja, queda «Leer contrato aquí»
           }
         }
         return;
       }
       setError(e instanceof Error && !('problem' in e) ? e.message : messageFor(e));
     } finally {
-      setLoading(false);
+      setSigning(false);
     }
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Contrato marco" back={false} subtitle="Se firma una sola vez">
-        <Steps current={1} />
-      </OrangeHeader>
-      <Screen edges={[]}>
-        {error ? (
-          <View style={{ marginBottom: space.md }}>
-            <Banner tone="error" message={error} />
-          </View>
-        ) : null}
-        {notice ? (
-          <View style={{ marginBottom: space.md }}>
-            <Banner tone="info" message={notice} />
-          </View>
-        ) : null}
-        <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-            <View
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: radius.md,
-                backgroundColor: colors.primarySoft,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Ionicons name="document-text" size={26} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T variant="h3">Contrato marco de crédito</T>
-              <T variant="caption" color={colors.textMuted}>
-                PDF · Regula todos tus créditos futuros
-              </T>
-            </View>
-            {!contract ? <ActivityIndicator color={colors.primary} /> : null}
-          </View>
-          <Button
-            title={opened ? 'Ver de nuevo' : 'Leer contrato'}
-            variant="outline"
-            icon="eye-outline"
-            style={{ marginTop: space.md }}
-            onPress={open}
-            loading={opening}
-            disabled={!contract}
-          />
-        </Card>
+  const signLabel = verifying ? 'Verificando huella…' : hasLock ? 'Firmar con huella' : 'Firmar contrato';
 
-        <View style={{ marginTop: space.md, gap: space.sm }}>
-          {[
-            'Las cuotas se descuentan de tu nómina o las pagas por pago móvil.',
-            'Ninguna cuota puede superar 1/3 de tu salario (LOTTT art. 154).',
-            'Firmas una sola vez; cada crédito nuevo usa este mismo contrato.',
-          ].map((t) => (
-            <View key={t} style={{ flexDirection: 'row', gap: space.sm }}>
-              <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-              <T style={{ flex: 1 }}>{t}</T>
+  return (
+    <View style={{ flex: 1, backgroundColor: palette.fondo }}>
+      <StepHeader step={2} />
+      <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 18 }]}>
+        {error ? <InlineError message={error} /> : null}
+        {notice ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeText}>{notice}</Text>
+          </View>
+        ) : null}
+
+        <View style={styles.doc}>
+          <View style={styles.docHead}>
+            <View style={styles.docIcon}>
+              <Ionicons name="document-text-outline" size={21} color={palette.azul} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.docTitle}>Contrato marco de crédito</Text>
+              <Text style={styles.docSub}>Otorgante: Soluciones Financieras 2024</Text>
+            </View>
+            {!contract ? <ActivityIndicator color={palette.azul} /> : null}
+          </View>
+          {CONTRACT_POINTS.map((p) => (
+            <View key={p} style={styles.point}>
+              <Text style={styles.pointMark}>✓</Text>
+              <Text style={styles.pointText}>{p}</Text>
             </View>
           ))}
+          <PillButton
+            title="Leer contrato aquí"
+            variant="outline"
+            height={42}
+            loading={opening}
+            disabled={!contract}
+            onPress={open}
+          />
         </View>
 
         <Pressable
           onPress={() => setAccepted((a) => !a)}
-          style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', marginTop: space.lg }}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: accepted }}
+          style={styles.agree}
         >
-          <Ionicons
-            name={accepted ? 'checkbox' : 'square-outline'}
-            size={22}
-            color={accepted ? colors.primary : colors.textMuted}
-          />
-          <T style={{ flex: 1 }}>He leído el contrato y acepto sus condiciones.</T>
+          <View style={[styles.box, accepted && styles.boxOn]}>
+            {accepted ? <Text style={styles.boxMark}>✓</Text> : null}
+          </View>
+          <Text style={styles.agreeText}>He leído el contrato y acepto sus condiciones</Text>
         </Pressable>
 
-        <Button
-          title="Firmar contrato"
-          icon="create-outline"
-          style={{ marginTop: space.lg }}
-          disabled={!accepted || !contract}
-          loading={loading}
+        <PillButton
+          title={signLabel}
+          icon={hasLock ? 'finger-print' : undefined}
+          disabled={!accepted || !contract || verifying}
+          loading={signing}
           onPress={sign}
+          style={{ marginTop: 'auto' }}
         />
-        {!opened ? (
-          <T variant="caption" color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.sm }}>
-            Te recomendamos leerlo completo antes de firmar.
-          </T>
-        ) : null}
-      </Screen>
+      </ScrollView>
+
       <Modal visible={viewerOpen && !!viewed} animationType="slide" onRequestClose={() => setViewerOpen(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: space.md,
-            }}
-          >
-            <T variant="h3">Contrato marco</T>
-            <Button title="Cerrar" variant="ghost" onPress={() => setViewerOpen(false)} />
+        <SafeAreaView style={{ flex: 1, backgroundColor: palette.fondo }} edges={['top', 'bottom']}>
+          <View style={styles.viewerHead}>
+            <Text style={styles.viewerTitle}>Contrato marco de crédito</Text>
+            <Pressable
+              onPress={() => setViewerOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Cerrar contrato"
+              hitSlop={10}
+            >
+              <Text style={styles.viewerClose}>Cerrar</Text>
+            </Pressable>
           </View>
           {viewed ? <PdfViewer base64={viewed.base64} /> : null}
         </SafeAreaView>
@@ -247,3 +240,47 @@ export default function ContractScreen() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  body: { flexGrow: 1, gap: 12, paddingTop: 14, paddingHorizontal: 16 },
+  notice: { padding: 12, borderRadius: 14, backgroundColor: palette.azulSuave },
+  noticeText: { fontFamily: fonts.semibold, fontSize: 13, lineHeight: 18, color: palette.tinta },
+  doc: { gap: 12, padding: 16, borderRadius: 20, backgroundColor: palette.blanco },
+  docHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  docIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: palette.azulSuave,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docTitle: { fontFamily: fonts.bold, fontSize: 14, color: palette.tinta },
+  docSub: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
+  point: { flexDirection: 'row', gap: 8 },
+  pointMark: { fontFamily: fonts.black, fontSize: 13.5, color: palette.verde },
+  pointText: { flex: 1, fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19.5, color: palette.tinta },
+  agree: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4, paddingHorizontal: 2 },
+  box: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: palette.lineaCampo,
+    backgroundColor: palette.blanco,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  boxOn: { borderColor: palette.azul, backgroundColor: palette.azul },
+  boxMark: { color: palette.blanco, fontFamily: fonts.black, fontSize: 13 },
+  agreeText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: palette.tinta },
+  viewerHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  viewerTitle: { fontFamily: fonts.bold, fontSize: 16, color: palette.tinta },
+  viewerClose: { fontFamily: fonts.bold, fontSize: 14, color: palette.azul },
+});

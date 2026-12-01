@@ -1,136 +1,206 @@
-import { router } from 'expo-router';
-import { useState, type ComponentProps } from 'react';
-import { Image, StyleSheet, View, useWindowDimensions, type ImageSourcePropType } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Illustration } from '../components/Illustration';
-import { Button, RoundArrowButton, T, Wordmark } from '../components/ui';
-import { colors, space } from '../theme';
+import { BottomSheet, SegmentedControl } from '../components/rial';
+import { ActivateForm, LoginForm } from '../components/rial/entrada/AuthForms';
+import { exclusiveLabel, PillButton, RialTile, welcomeSlides, type WelcomeSlide } from '../components/rial/entrada';
+import { cachedBranding, cachedOnboardingPromotions } from '../lib/branding';
+import { fonts, palette, shadows } from '../theme';
 
-type IconName = ComponentProps<typeof Illustration>['icon'];
-type Slide = {
-  title: string;
-  text: string;
-  image?: ImageSourcePropType;
-  illustration?: { icon: IconName; badges: { icon: IconName; color: string }[] };
-};
+const R_NEGRO = require('../../assets/rial/rial-r-negro.png');
+const PHOTO = require('../../assets/rial/bienvenida.jpg');
 
-const SLIDES: Slide[] = [
-  {
-    image: require('../../assets/images/hero-book.png'),
-    title: 'Crédito al instante',
-    text: 'Pide un adelanto sobre tu nómina y recíbelo en tu pago móvil en segundos.',
-  },
-  {
-    illustration: {
-      icon: 'phone-portrait',
-      badges: [
-        { icon: 'calculator', color: colors.primary },
-        { icon: 'cash', color: colors.accent },
-        { icon: 'receipt', color: colors.warning },
-      ],
-    },
-    title: 'Todo desde tu teléfono',
-    text: 'Simula, solicita y paga tus cuotas sin papeleo ni filas en el banco.',
-  },
-  {
-    illustration: {
-      icon: 'shield-checkmark',
-      badges: [
-        { icon: 'lock-closed', color: colors.primary },
-        { icon: 'eye', color: colors.accent },
-        { icon: 'finger-print', color: colors.warning },
-      ],
-    },
-    title: 'Claro y seguro',
-    text: 'Ves tu cupo, tus cuotas y cada abono. Tus datos viajan cifrados.',
-  },
-];
+type Sheet = 'login' | 'activate' | null;
 
+/** Pastillas «PUBLICIDAD» y «Exclusivo {empresa}» sobre la imagen de una promoción. */
+function PromoTags({ tag, tagColor, company }: { tag: string; tagColor: string | null; company: string | null }) {
+  return (
+    <View style={styles.tags}>
+      <Text style={[styles.tagDark, tagColor ? { backgroundColor: tagColor } : null]}>{tag}</Text>
+      {company ? <Text style={styles.tagSoft}>{company}</Text> : null}
+    </View>
+  );
+}
+
+function SlideVisual({ slide, company }: { slide: WelcomeSlide; company: string | null }) {
+  if (slide.kind === 'start') return <RialTile />;
+  if (slide.kind === 'rial')
+    return (
+      <View style={styles.frame}>
+        <Image source={PHOTO} style={styles.image} resizeMode="cover" accessibilityLabel="Tu adelanto de nómina" />
+      </View>
+    );
+  const { promo } = slide;
+  return (
+    <View style={{ alignItems: 'center', gap: 8 }}>
+      <PromoTags
+        tag={promo.tag ?? 'PUBLICIDAD'}
+        tagColor={promo.tag_color}
+        company={promo.exclusive_for_company ? exclusiveLabel(company) : null}
+      />
+      <View style={styles.frame}>
+        {promo.imageUri ? (
+          <Image
+            source={{ uri: promo.imageUri }}
+            style={styles.image}
+            resizeMode="cover"
+            accessibilityLabel={promo.title}
+          />
+        ) : (
+          <View style={[styles.image, styles.noImage]}>
+            {promo.headline ? <Text style={styles.headline}>{promo.headline}</Text> : null}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Bienvenida (INFO.bienv): 4 láminas, sin «Saltar». La 1 presenta Rial ½; la 2 y la 3 son la
+ * publicidad que activa la empresa (la guardada en el último inicio de sesión; sin ella se omiten,
+ * decisión D3); la 4 cierra con «¡Empecemos!». «Iniciar sesión» y «Activar mi cuenta» se abren en una
+ * hoja aquí mismo, sin cambiar de pantalla.
+ */
 export default function Welcome() {
-  const [i, setI] = useState(0);
-  const { height } = useWindowDimensions();
-  const slide = SLIDES[i];
-  const last = i === SLIDES.length - 1;
+  const slides = useMemo(() => welcomeSlides(cachedOnboardingPromotions()), []);
+  const company = useMemo(() => cachedBranding()?.branding.display_name ?? null, []);
+  // Login → «¿Primera vez? Activar mi cuenta» llega con ?abrir=activar: última lámina y la hoja abierta.
+  const { abrir } = useLocalSearchParams<{ abrir?: string }>();
+  const [i, setI] = useState(abrir === 'activar' ? slides.length - 1 : 0);
+  const [sheet, setSheet] = useState<Sheet>(abrir === 'activar' ? 'activate' : null);
+  const slide = slides[i];
+  const last = i === slides.length - 1;
+  const title = slide.kind === 'promo' ? slide.promo.title : slide.title;
+  const text = slide.kind === 'promo' ? slide.promo.subtitle : slide.text;
 
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
       <View style={styles.top}>
-        <Wordmark size="sm" />
-        {!last ? (
-          <T variant="label" color={colors.textMuted} onPress={() => router.push('/login')}>
-            Saltar
-          </T>
-        ) : null}
+        <Image source={R_NEGRO} style={styles.logo} resizeMode="contain" accessibilityLabel="Rial ½" />
       </View>
 
-      <View style={[styles.heroWrap, { height: height * 0.46 }]}>
-        {slide.image ? (
-          <>
-            <View style={[styles.blob, styles.blobRight]} />
-            <Image source={slide.image} style={styles.hero} resizeMode="contain" />
-          </>
-        ) : slide.illustration ? (
-          <View style={{ flex: 1, justifyContent: 'center' }}>
-            <Illustration icon={slide.illustration.icon} size={240} badges={slide.illustration.badges} />
-          </View>
-        ) : null}
-      </View>
-
-      <View style={{ paddingHorizontal: space.lg, alignItems: 'center' }}>
-        <T variant="h1" style={{ textAlign: 'center' }}>
-          {slide.title}
-        </T>
-        <T color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.sm }}>
-          {slide.text}
-        </T>
+      <View style={styles.center}>
+        <SlideVisual slide={slide} company={company} />
+        <View style={styles.copy}>
+          <Text style={styles.title} accessibilityRole="header">
+            {title}
+          </Text>
+          {text ? <Text style={styles.text}>{text}</Text> : null}
+        </View>
         <View style={styles.dots}>
-          {SLIDES.map((_, k) => (
-            <View key={k} style={[styles.dot, k === i && styles.dotActive]} />
+          {slides.map((s, k) => (
+            <Pressable
+              key={k}
+              onPress={() => setI(k)}
+              accessibilityRole="button"
+              accessibilityLabel={`Pantalla ${k + 1} de ${slides.length}`}
+              accessibilityState={{ selected: k === i }}
+              hitSlop={8}
+            >
+              <View style={[styles.dot, k === i && styles.dotOn]} />
+            </Pressable>
           ))}
         </View>
       </View>
 
-      <View style={styles.bottom}>
-        {last ? (
-          <View style={{ width: '100%', gap: space.sm }}>
-            <Button title="Iniciar sesión" onPress={() => router.push('/login')} />
-            <Button
-              title="Me llegó un correo de bienvenida"
-              variant="ghost"
-              onPress={() => router.push('/check-email')}
+      {last ? (
+        <View style={{ gap: 8 }}>
+          <PillButton title="Iniciar sesión" onPress={() => setSheet('login')} />
+          <PillButton title="Activar mi cuenta" variant="outline" height={50} onPress={() => setSheet('activate')} />
+        </View>
+      ) : (
+        <PillButton title="Siguiente" variant="dark" onPress={() => setI(i + 1)} />
+      )}
+
+      <BottomSheet
+        visible={sheet !== null}
+        onClose={() => setSheet(null)}
+        accessibilityLabel={sheet === 'activate' ? 'Activa tu cuenta' : 'Iniciar sesión'}
+        style={styles.sheet}
+      >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 22, paddingBottom: 8 }}>
+            <SegmentedControl
+              options={[
+                { key: 'login', label: 'Iniciar sesión' },
+                { key: 'activate', label: 'Activar mi cuenta' },
+              ]}
+              value={sheet ?? 'login'}
+              onChange={(k) => setSheet(k)}
             />
-          </View>
-        ) : (
-          <RoundArrowButton dark={i === 1} onPress={() => setI(i + 1)} />
-        )}
-      </View>
+            {sheet === 'activate' ? (
+              <>
+                <View style={{ gap: 4 }}>
+                  <Text style={styles.sheetTitle}>Activa tu cuenta</Text>
+                  <Text style={styles.sheetText}>
+                    3 pasos, menos de 2 minutos. Ten a mano el correo de bienvenida de tu empresa.
+                  </Text>
+                </View>
+                <ActivateForm />
+              </>
+            ) : (
+              <>
+                <View style={{ gap: 4 }}>
+                  <Text style={styles.sheetTitle}>Hola de nuevo</Text>
+                  <Text style={styles.sheetText}>Entra para ver tu línea de crédito.</Text>
+                </View>
+                <LoginForm compact />
+              </>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </BottomSheet>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.white },
-  top: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: space.lg,
-    paddingTop: space.sm,
+  root: { flex: 1, backgroundColor: palette.blanco, paddingHorizontal: 22, paddingBottom: 22 },
+  top: { height: 40, justifyContent: 'center' },
+  logo: { height: 22, width: 50 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 },
+  frame: { width: 256, height: 320, borderRadius: 22, ...shadows.sheet, backgroundColor: palette.blanco },
+  image: { width: 256, height: 320, borderRadius: 22 },
+  noImage: { backgroundColor: palette.azulSuave, alignItems: 'center', justifyContent: 'center' },
+  headline: { fontFamily: fonts.black, fontSize: 40, letterSpacing: -1.2, color: palette.azul },
+  tags: { flexDirection: 'row', gap: 6 },
+  tagDark: {
+    paddingVertical: 3,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: palette.tinta,
+    color: palette.blanco,
+    fontFamily: fonts.bold,
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
-  heroWrap: { alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden', marginTop: space.md },
-  blob: {
-    position: 'absolute',
-    width: 420,
-    height: 420,
-    borderRadius: 120,
-    backgroundColor: colors.primary,
-    top: -140,
+  tagSoft: {
+    paddingVertical: 3,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: palette.azulSuave,
+    color: palette.azul,
+    fontFamily: fonts.extrabold,
+    fontSize: 10,
   },
-  blobRight: { transform: [{ rotate: '45deg' }], right: -150 },
-  blobLeft: { transform: [{ rotate: '-45deg' }], left: -150 },
-  hero: { width: '78%', height: '92%' },
-  dots: { flexDirection: 'row', gap: 6, marginTop: space.lg },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#E2E2E8' },
-  dotActive: { width: 22, backgroundColor: colors.primary },
-  bottom: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', padding: space.lg },
+  copy: { alignItems: 'center', gap: 8, paddingTop: 8, maxWidth: 320 },
+  title: {
+    fontFamily: fonts.extrabold,
+    fontSize: 25,
+    lineHeight: 28,
+    letterSpacing: -0.75,
+    color: palette.tinta,
+    textAlign: 'center',
+  },
+  text: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: palette.texto, textAlign: 'center' },
+  dots: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  dot: { width: 6, height: 6, borderRadius: 9, backgroundColor: palette.linea },
+  dotOn: { width: 24, backgroundColor: palette.azul },
+  sheet: { paddingHorizontal: 24, borderTopLeftRadius: 30, borderTopRightRadius: 30, maxHeight: '92%' },
+  sheetTitle: { fontFamily: fonts.extrabold, fontSize: 22, letterSpacing: -0.44, color: palette.tinta },
+  sheetText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: '#4A5266' },
 });
