@@ -8,7 +8,7 @@ import { fonts, palette } from '../../theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
-/** Pestañas visibles en la barra. `pay` existe como ruta (se llega desde «Pagar»), sin casilla propia. */
+/** Pestañas visibles en la barra. Pagar es una pantalla aparte (`/pay`), a la que se llega desde «Pagar». */
 const ITEMS: Record<string, { label: string; on: IconName; off: IconName }> = {
   home: { label: 'Inicio', on: 'home', off: 'home-outline' },
   credits: { label: 'Mi línea', on: 'reader', off: 'reader-outline' },
@@ -75,7 +75,6 @@ export default function TabsLayout() {
     <Tabs screenOptions={{ headerShown: false }} tabBar={(p) => <TabBar {...p} />}>
       <Tabs.Screen name="home" options={{ title: 'Inicio' }} />
       <Tabs.Screen name="credits" options={{ title: 'Mi línea' }} />
-      <Tabs.Screen name="pay" options={{ title: 'Pagar' }} />
       <Tabs.Screen name="schedule" options={{ title: 'Tus pagos' }} />
       <Tabs.Screen name="profile" options={{ title: 'Perfil' }} />
     </Tabs>

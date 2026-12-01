@@ -38,8 +38,8 @@ function InstallmentItem({ it }: { it: CalendarInstallment }) {
       disabled={paid}
       onPress={() =>
         router.push({
-          pathname: '/report-payment',
-          params: { loanId: it.loan_id, amount: it.outstanding_usd, mode: 'installment' },
+          pathname: '/pay',
+          params: { loanId: it.loan_id, amountUsd: it.outstanding_usd, title: `Pagar cuota ${it.sequence_number}` },
         })
       }
       accessibilityRole={paid ? undefined : 'button'}
@@ -101,7 +101,12 @@ export default function Schedule() {
       setMonth((m) => {
         if (m && c.months.some((x) => x.month === m)) return m;
         const current = c.today.slice(0, 7);
-        return c.months.find((x) => x.month === current)?.month ?? c.months.find((x) => x.pending_count)?.month ?? c.months[0]?.month ?? null;
+        return (
+          c.months.find((x) => x.month === current)?.month ??
+          c.months.find((x) => x.pending_count)?.month ??
+          c.months[0]?.month ??
+          null
+        );
       });
     } catch (e) {
       setError(messageFor(e));
@@ -115,7 +120,13 @@ export default function Schedule() {
   );
 
   const week = useMemo(
-    () => (cal ? buildWeek(cal.today, cal.items.filter((i) => i.status !== 'paid').map((i) => i.due_date)) : []),
+    () =>
+      cal
+        ? buildWeek(
+            cal.today,
+            cal.items.filter((i) => i.status !== 'paid').map((i) => i.due_date),
+          )
+        : [],
     [cal],
   );
   const mo = cal?.months.find((m) => m.month === month) ?? null;
@@ -176,8 +187,12 @@ export default function Schedule() {
                       accessibilityState={{ selected: on }}
                       style={[styles.tab, { borderBottomColor: on ? palette.azul : 'transparent' }]}
                     >
-                      <Text style={[styles.tabName, { color: on ? palette.tinta : palette.apagado }]}>{monthTab(m.month)}</Text>
-                      <Text style={[styles.tabCount, { color: on ? palette.tinta : palette.apagado }]}>{cuotas(m.pending_count)}</Text>
+                      <Text style={[styles.tabName, { color: on ? palette.tinta : palette.apagado }]}>
+                        {monthTab(m.month)}
+                      </Text>
+                      <Text style={[styles.tabCount, { color: on ? palette.tinta : palette.apagado }]}>
+                        {cuotas(m.pending_count)}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -259,13 +274,27 @@ const styles = StyleSheet.create({
   weekTitle: { fontFamily: fonts.bold, fontSize: 14, color: palette.tinta },
   small: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: palette.linea },
-  tab: { flex: 1, alignItems: 'center', gap: 2, paddingTop: 8, paddingBottom: 10, borderBottomWidth: 3, marginBottom: -1 },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderBottomWidth: 3,
+    marginBottom: -1,
+  },
   tabName: { fontFamily: fonts.bold, fontSize: 14, letterSpacing: 0.56 },
   tabCount: { fontFamily: fonts.regular, fontSize: 12.5 },
   total: { borderRadius: 20, backgroundColor: palette.tinta, overflow: 'hidden' },
   totalHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
   totalCaption: { fontFamily: fonts.regular, fontSize: 12.5, color: '#C4D0EE' },
-  totalAmount: { fontFamily: fonts.extrabold, fontSize: 22, letterSpacing: -0.44, color: palette.blanco, fontVariant: ['tabular-nums'] },
+  totalAmount: {
+    fontFamily: fonts.extrabold,
+    fontSize: 22,
+    letterSpacing: -0.44,
+    color: palette.blanco,
+    fontVariant: ['tabular-nums'],
+  },
   byLoan: {
     flexDirection: 'row',
     justifyContent: 'space-between',

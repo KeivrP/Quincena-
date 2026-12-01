@@ -204,8 +204,8 @@ export default function CreditDetailScreen() {
                     style={{ flex: 1 }}
                     onPress={() =>
                       router.push({
-                        pathname: '/report-payment',
-                        params: { loanId: credit.id, amount: payAmount, mode: 'installment' },
+                        pathname: '/pay',
+                        params: { loanId: credit.id, amountUsd: payAmount, title: 'Pagar cuota' },
                       })
                     }
                   />
@@ -215,7 +215,7 @@ export default function CreditDetailScreen() {
                   icon="arrow-up-circle-outline"
                   variant={payAmount ? 'outline' : 'primary'}
                   style={{ flex: 1 }}
-                  onPress={() => router.push({ pathname: '/report-payment', params: { loanId: credit.id } })}
+                  onPress={() => router.push({ pathname: '/pay', params: { loanId: credit.id } })}
                 />
               </View>
             ) : null}

@@ -34,7 +34,12 @@ export function CreditAccordion({
 
   return (
     <View style={styles.card}>
-      <Pressable onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} style={styles.head}>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={styles.head}
+      >
         <View style={styles.headRow}>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={styles.name}>Crédito de {formatUsd(c.principalUsd)}</Text>
@@ -56,8 +61,8 @@ export function CreditAccordion({
       {c.inReview ? (
         <View style={styles.nextBox}>
           <Text style={styles.sub}>
-            El banco no confirmó a tiempo si el dinero salió. Lo estamos revisando: estas cuotas no se cobran
-            mientras tanto y no hace falta que lo pidas de nuevo.
+            El banco no confirmó a tiempo si el dinero salió. Lo estamos revisando: estas cuotas no se cobran mientras
+            tanto y no hace falta que lo pidas de nuevo.
           </Text>
         </View>
       ) : c.next && nextOwed ? (
@@ -79,8 +84,12 @@ export function CreditAccordion({
               height={48}
               onPress={() =>
                 router.push({
-                  pathname: '/report-payment',
-                  params: { loanId: detail.id, amount: c.payUsd!, mode: 'installment' },
+                  pathname: '/pay',
+                  params: {
+                    loanId: detail.id,
+                    amountUsd: c.payUsd!,
+                    title: c.next ? `Pagar cuota ${c.next.sequence_number}` : 'Pagar cuota',
+                  },
                 })
               }
             />
@@ -141,7 +150,7 @@ export function CreditAccordion({
                 variant="outline"
                 height={44}
                 style={{ flex: 1, paddingHorizontal: 8 }}
-                onPress={() => router.push({ pathname: '/report-payment', params: { loanId: detail.id } })}
+                onPress={() => router.push({ pathname: '/pay', params: { loanId: detail.id } })}
               />
             ) : null}
             <PillButton

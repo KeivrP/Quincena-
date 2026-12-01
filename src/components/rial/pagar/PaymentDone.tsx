@@ -34,7 +34,7 @@ export interface DoneData {
 }
 
 /**
- * «Pago validado y aplicado» (decisión D2: la API valida en el momento, no «en minutos»): check en
+ * «Pagaste Bs. X»: el pago ya validado y aplicado (decisión D2: la API valida en el momento): check en
  * verde, lo que pagaste, a interés y a capital, lo que te queda, el desglose por crédito, y
  * «Compartir» el comprobante en PDF o «Listo».
  */
@@ -85,14 +85,14 @@ export function PaymentDone({ data, onDone }: { data: DoneData; onDone: () => vo
         <View style={styles.check}>
           <Text style={styles.checkText}>✓</Text>
         </View>
-        <Text style={styles.title}>{clear ? '¡Terminaste de pagar!' : 'Pago validado y aplicado'}</Text>
+        <Text style={styles.title}>{clear ? '¡Terminaste de pagar!' : `Pagaste ${formatBs(data.paidBs)}`}</Text>
         <Text style={styles.sub}>
-          El banco confirmó tu pago y ya está en tus créditos. Te enviamos el comprobante por correo.
+          El banco validó tu pago y ya está aplicado. Te enviamos el comprobante por correo.
         </Text>
       </View>
 
       <Block style={{ gap: 4 }}>
-        <KV label="Pagaste" value={formatBs(data.paidBs)} />
+        {clear ? <KV label="Pagaste" value={formatBs(data.paidBs)} /> : null}
         {toBig(data.moraBs).gt(0) ? <KV label="A mora" value={formatBs(data.moraBs)} /> : null}
         <KV label="A interés" value={formatBs(data.interestBs)} />
         <KV label="A capital" value={formatBs(data.capitalBs)} />
