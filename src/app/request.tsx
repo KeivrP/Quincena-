@@ -9,7 +9,7 @@ import type { LoanQuote } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { Chips, confirmHaptic } from '../components/rial';
 import { AmountSlider } from '../components/rial/linea/AmountSlider';
-import { shortDate, toBs } from '../components/rial/linea/model';
+import { AMOUNT_STEP, lineAccess, shortDate, toBs } from '../components/rial/linea/model';
 import { BackButton, PillButton, RialMark, SummaryRow } from '../components/rial/linea/parts';
 import { Banner } from '../components/ui';
 import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
@@ -24,7 +24,7 @@ const ONBOARDING_REASONS: Record<string, string> = {
   payout_account_not_registered: '/onboarding/payout',
 };
 
-const STEP = 5;
+const STEP = AMOUNT_STEP;
 const SHORTCUTS = [25, 50, 100];
 
 /** Etiqueta del cargo según el método: interés, comisión o ambos. */
@@ -46,16 +46,12 @@ export default function RequestCredit() {
   const product = profile?.credit_product;
   const noProduct = profile ? product === null : false;
 
-  // Tope práctico: min(máximo del producto, cupo disponible) (guía §7.1).
-  const maxAmount: Money = useMemo(() => {
-    const avail = toBig(profile?.credit_available_usd);
-    if (!product) return avail.toFixed(2);
-    const max = toBig(product.max_amount_usd);
-    return (max.lt(avail) ? max : avail).toFixed(2);
-  }, [product, profile?.credit_available_usd]);
-  const minAmount = product ? Math.max(STEP, Math.ceil(Number(product.min_amount_usd))) : STEP;
+  // Tope práctico y mínimo: la misma regla que usa Inicio para habilitar «Usar mi línea».
+  const access = useMemo(() => lineAccess(profile), [profile]);
+  const maxAmount: Money = access.maxUsd;
+  const minAmount = access.minUsd;
   const maxNumber = Number(maxAmount);
-  const canRequest = maxNumber >= minAmount && !noProduct;
+  const canRequest = access.canRequest;
 
   const [amount, setAmountState] = useState<Money>(() =>
     toBig(maxAmount).gte(50) ? '50.00' : toBig(maxAmount).toFixed(2),
@@ -71,6 +67,8 @@ export default function RequestCredit() {
   const [acceptedStaleRate, setAcceptedStaleRate] = useState(false);
   const [destination, setDestination] = useState<string | null>(null);
   const seq = useRef(0);
+  // Mientras se arrastra la barra del monto, la pantalla no se desplaza (si no, se roban el gesto)
+  const [sliding, setSliding] = useState(false);
 
   // Al cambiar el monto, la cotización anterior deja de valer.
   const setAmount = (value: Money) => {
@@ -136,7 +134,9 @@ export default function RequestCredit() {
     }
     setSendError(null);
     setConfirming(true);
-    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${formatBs(toBs(quote.principal_usd, qRate))}`);
+    const check = await confirmSensitiveAction(
+      `Confirma que quieres recibir ${formatBs(toBs(quote.principal_usd, qRate))}`,
+    );
     setConfirming(false);
     if (!check.ok) return setSendError({ msg: check.message, retryable: false });
     confirmHaptic();
@@ -217,14 +217,16 @@ export default function RequestCredit() {
       label: rate ? `${Math.round((v * Number(rate)) / 1000)} mil` : `$${v}`,
       accessibilityLabel: rate ? formatBs(toBs(v.toFixed(2), rate)) : formatUsd(v.toFixed(2)),
     })),
-    ...(maxNumber >= minAmount ? [{ key: maxAmount, label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }] : []),
+    ...(maxNumber >= minAmount
+      ? [{ key: maxAmount, label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }]
+      : []),
   ];
 
   const receiveLabel = quote ? `Recibir ${formatBs(toBs(quote.principal_usd, qRate))}` : 'Recibir';
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: palette.fondo }}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" scrollEnabled={!sliding}>
         <RialMark height={18} />
         <View style={styles.head}>
           <BackButton />
@@ -238,10 +240,20 @@ export default function RequestCredit() {
             message="Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa."
           />
         ) : !canRequest ? (
-          <Banner tone="info" message="Ahora no tienes cupo disponible. Cuando pagues tus cuotas, se libera." />
+          <Banner
+            tone="info"
+            message={
+              lineAccess(profile, rate).message ??
+              'Ahora no tienes cupo disponible. Cuando pagues tus cuotas, se libera.'
+            }
+          />
         ) : (
           <>
-            <View style={styles.amountBlock} accessible accessibilityLabel={amountBs ? formatBs(amountBs) : formatUsd(amount)}>
+            <View
+              style={styles.amountBlock}
+              accessible
+              accessibilityLabel={amountBs ? formatBs(amountBs) : formatUsd(amount)}
+            >
               <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>
                 {amountBs ? formatBs(amountBs) : formatUsd(amount)}
               </Text>
@@ -255,6 +267,7 @@ export default function RequestCredit() {
               min={minAmount}
               max={maxNumber}
               step={STEP}
+              onSlidingChange={setSliding}
               onChange={(v) => setAmount((v >= maxNumber ? toBig(maxAmount) : toBig(String(v))).toFixed(2))}
               formatValue={(v) => formatUsd(v.toFixed(2))}
             />
@@ -312,11 +325,7 @@ export default function RequestCredit() {
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: acceptedStaleRate }}
                   >
-                    <Ionicons
-                      name={acceptedStaleRate ? 'checkbox' : 'square-outline'}
-                      size={22}
-                      color={palette.azul}
-                    />
+                    <Ionicons name={acceptedStaleRate ? 'checkbox' : 'square-outline'} size={22} color={palette.azul} />
                     <Text style={[styles.hint, { flex: 1, fontSize: 14 }]}>
                       Acepto usar esta tasa ({formatBs(quote.usd_to_bs_rate)} por dólar)
                     </Text>
@@ -375,9 +384,7 @@ export default function RequestCredit() {
           <View style={styles.overlayCard}>
             <ActivityIndicator color={palette.azul} size="large" />
             <Text style={styles.overlayTitle}>Enviando tu dinero</Text>
-            <Text style={[styles.hint, { textAlign: 'center' }]}>
-              Puede tardar unos segundos. No cierres la app.
-            </Text>
+            <Text style={[styles.hint, { textAlign: 'center' }]}>Puede tardar unos segundos. No cierres la app.</Text>
           </View>
         </View>
       </Modal>
@@ -399,7 +406,14 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   amountNote: { fontFamily: fonts.regular, fontSize: 14, color: palette.texto },
-  summary: { gap: 8, padding: 14, borderRadius: 18, backgroundColor: palette.blanco, minHeight: 60, justifyContent: 'center' },
+  summary: {
+    gap: 8,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: palette.blanco,
+    minHeight: 60,
+    justifyContent: 'center',
+  },
   total: { fontFamily: fonts.extrabold, fontSize: 14, color: palette.tinta, fontVariant: ['tabular-nums'] },
   totalUsd: { fontFamily: fonts.medium, color: palette.texto },
   hint: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
@@ -413,6 +427,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
-  overlayCard: { backgroundColor: palette.blanco, borderRadius: 22, padding: 24, alignItems: 'center', gap: 10, width: '100%' },
+  overlayCard: {
+    backgroundColor: palette.blanco,
+    borderRadius: 22,
+    padding: 24,
+    alignItems: 'center',
+    gap: 10,
+    width: '100%',
+  },
   overlayTitle: { fontFamily: fonts.extrabold, fontSize: 18, color: palette.tinta },
 });

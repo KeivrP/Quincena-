@@ -1,10 +1,17 @@
-import type { CalendarInstallment, InstallmentsCalendar, LoanDetail, LoanInstallment, Movement } from '../../../../api/types';
+import type {
+  CalendarInstallment,
+  InstallmentsCalendar,
+  LoanDetail,
+  LoanInstallment,
+  Movement,
+} from '../../../../api/types';
 import { sliderValue } from '../AmountSlider';
 import {
   creditView,
   dayBox,
   dueLabel,
   groupByDate,
+  lineAccess,
   longDate,
   monthTab,
   monthTitle,
@@ -107,7 +114,13 @@ describe('creditView', () => {
     const v = creditView(
       loan({
         installments: [
-          inst({ sequence_number: 1, status: 'paid', paid_principal_usd: '70.00', paid_fee_interest_usd: '6.32', outstanding_usd: '0.00' }),
+          inst({
+            sequence_number: 1,
+            status: 'paid',
+            paid_principal_usd: '70.00',
+            paid_fee_interest_usd: '6.32',
+            outstanding_usd: '0.00',
+          }),
           inst({ sequence_number: 2, due_date: '2026-12-31', total_amount_usd: '76.31', outstanding_usd: '76.31' }),
         ],
       }),
@@ -140,7 +153,13 @@ describe('nextPayment', () => {
       items: [
         calItem({ installment_id: 'a', status: 'paid', due_date: '2026-11-15' }),
         calItem({ installment_id: 'b', due_date: '2026-11-30', outstanding_usd: '76.32', outstanding_bs: '3573.31' }),
-        calItem({ installment_id: 'c', loan_id: 'l2', due_date: '2026-11-30', outstanding_usd: '25.43', outstanding_bs: '1190.64' }),
+        calItem({
+          installment_id: 'c',
+          loan_id: 'l2',
+          due_date: '2026-11-30',
+          outstanding_usd: '25.43',
+          outstanding_bs: '1190.64',
+        }),
         calItem({ installment_id: 'd', due_date: '2026-12-31', days_until_due: 32 }),
       ],
     };
@@ -174,7 +193,15 @@ describe('movementText', () => {
     bank_code: '0134',
     bank_name: 'Banesco',
     reference: '615440',
-    loans: [{ loan_id: 'l', principal_usd: '50.00', disbursed_on: '2026-11-10', installments_count: 2, installment_sequences: [1] }],
+    loans: [
+      {
+        loan_id: 'l',
+        principal_usd: '50.00',
+        disbursed_on: '2026-11-10',
+        installments_count: 2,
+        installment_sequences: [1],
+      },
+    ],
   };
 
   it('describe una cuota pagada y un desembolso', () => {
@@ -198,5 +225,36 @@ describe('sliderValue', () => {
     expect(sliderValue(100, 200, 10, 110, 5)).toBe(60);
     expect(sliderValue(-20, 200, 10, 110, 5)).toBe(10);
     expect(sliderValue(50, 0, 10, 110, 5)).toBe(10);
+  });
+});
+
+describe('lineAccess: ¿puede usar la línea?', () => {
+  const product = { min_amount_usd: '20.00', max_amount_usd: '500.00' } as never;
+
+  it('con disponible por encima del mínimo, puede pedir hasta el tope', () => {
+    const a = lineAccess({ credit_available_usd: '120.00', credit_product: product });
+    expect(a).toMatchObject({ canRequest: true, reason: null, message: null, maxUsd: '120.00', minUsd: 20 });
+    expect(lineAccess({ credit_available_usd: '900.00', credit_product: product }).maxUsd).toBe('500.00');
+  });
+
+  it('con disponible por debajo del mínimo, no puede y se explica con los dos montos', () => {
+    const a = lineAccess({ credit_available_usd: '12.89', credit_product: product });
+    expect(a.canRequest).toBe(false);
+    expect(a.reason).toBe('below_min');
+    expect(a.message).toBe(
+      'Tienes $12,89 disponibles, pero el monto mínimo de un crédito es $20,00. Cuando pagues tus cuotas se libera más cupo.',
+    );
+  });
+
+  it('con tasa, los montos van en bolívares con el dólar de referencia', () => {
+    const a = lineAccess({ credit_available_usd: '12.89', credit_product: product }, '930.00');
+    expect(a.message).toContain('Tienes Bs. 11.987,70 (≈ $12,89) disponibles');
+    expect(a.message).toContain('es Bs. 18.600,00 (≈ $20,00)');
+  });
+
+  it('sin cupo o sin producto, cada caso con su motivo', () => {
+    expect(lineAccess({ credit_available_usd: '0.00', credit_product: product }).reason).toBe('no_credit');
+    expect(lineAccess({ credit_available_usd: '50.00', credit_product: null }).reason).toBe('no_product');
+    expect(lineAccess(null)).toMatchObject({ canRequest: false, reason: null, message: null });
   });
 });

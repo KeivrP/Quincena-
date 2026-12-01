@@ -25,7 +25,7 @@ import { PaymentDone, type DoneData } from '../../components/rial/pagar/PaymentD
 import { BigInput, InfoNote, PillButton, RialMark, ScreenTitle, partStyles } from '../../components/rial/pagar/parts';
 import { TransferForm, type TransferSubmit } from '../../components/rial/pagar/TransferForm';
 import { usePayer } from '../../components/rial/pagar/usePayer';
-import { isValidAmount, normalizeAmountInput } from '../../lib/money';
+import { formatAmountTyping, isValidAmount, typedAmountToMoney } from '../../lib/money';
 import { loanOutstanding } from '../../lib/schedule';
 import { todayInCaracas } from '../../lib/validators';
 import { fonts, palette } from '../../theme';
@@ -93,7 +93,7 @@ export default function Pay() {
   // Sin elección explícita, la primera opción (o «Otro monto» si no hay opciones)
   const choice = chosen ?? choices[0]?.key ?? 'other';
   const picked = choices.find((c) => c.key === choice) ?? null;
-  const otherBs = normalizeAmountInput(other);
+  const otherBs = typedAmountToMoney(other);
   const owesNothing = !!data && (target === 'loan' ? !!detail && !maxBs : data.options.length === 0);
 
   const goBack = useCallback(() => {
@@ -226,7 +226,7 @@ export default function Pay() {
                 label="Monto a pagar (Bs.)"
                 value={other}
                 onChangeText={(v) => {
-                  setOther(v.replace(/[^\d.,]/g, ''));
+                  setOther(formatAmountTyping(v));
                   setOtherError(null);
                 }}
                 keyboardType="decimal-pad"

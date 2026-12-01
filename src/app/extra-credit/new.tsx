@@ -5,7 +5,7 @@ import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthProvider';
 import { Banner, Button, Card, Field, OrangeHeader, Row, Screen, T, webNoOutline } from '../../components/ui';
-import { formatUsd, isValidAmount, normalizeAmountInput, toBig } from '../../lib/money';
+import { formatAmount, formatAmountTyping, formatUsd, isValidAmount, toBig, typedAmountToMoney } from '../../lib/money';
 import { confirmSensitiveAction } from '../../security/device';
 import { colors, fonts, space } from '../../theme';
 
@@ -23,12 +23,12 @@ type SendError =
 export default function NewExtraCredit() {
   const { amount: initial } = useLocalSearchParams<{ amount?: string }>();
   const { profile } = useAuth();
-  const [raw, setRaw] = useState(initial ?? '');
+  const [raw, setRaw] = useState(() => (initial && isValidAmount(initial) ? formatAmount(initial) : ''));
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<SendError | null>(null);
 
-  const amount = normalizeAmountInput(raw);
+  const amount = typedAmountToMoney(raw);
   const valid = isValidAmount(amount);
   const available = profile?.credit_available_usd;
   const excess = valid && available ? toBig(amount).minus(toBig(available)) : null;
@@ -73,7 +73,7 @@ export default function NewExtraCredit() {
             <T style={styles.currency}>$</T>
             <TextInput
               value={raw}
-              onChangeText={setRaw}
+              onChangeText={(v) => setRaw(formatAmountTyping(v))}
               keyboardType="decimal-pad"
               placeholder="0,00"
               placeholderTextColor={colors.border}

@@ -5,8 +5,9 @@ import type {
   LoanInstallment,
   Movement,
   MovementStatus,
+  Profile,
 } from '../../../api/types';
-import { formatUsd, toBig, type Money } from '../../../lib/money';
+import { formatBs, formatUsd, toBig, type Money } from '../../../lib/money';
 import { installmentPayAmount, nextDue } from '../../../lib/schedule';
 
 /**
@@ -263,4 +264,66 @@ export function movementText(m: Movement): { title: string; subtitle: string } {
   if (m.kind === 'payroll_deduction') return { title: 'Descuento de nómina', subtitle: about };
   const single = one && one.installment_sequences.length === 1;
   return { title: single ? 'Pagaste una cuota' : 'Hiciste un pago', subtitle: about };
+}
+
+// ---------- ¿Puede usar la línea? ----------
+
+/** Paso de la barra de monto de «Usar mi línea», en dólares. */
+export const AMOUNT_STEP = 5;
+
+export interface LineAccess {
+  canRequest: boolean;
+  /** Por qué no: sin producto, sin cupo, o con cupo pero por debajo del mínimo de un crédito. */
+  reason: 'no_product' | 'no_credit' | 'below_min' | null;
+  /** Lo más que puede pedir: min(máximo del producto, cupo disponible) (guía §7.1). */
+  maxUsd: Money;
+  minUsd: number;
+  /** Explicación para el trabajador cuando no puede pedir; null si puede. */
+  message: string | null;
+}
+
+/**
+ * Decide si el trabajador puede pedir un crédito AHORA con lo que ya trae `GET /app/profile`
+ * (`credit_available_usd` y `credit_product.min_amount_usd`). Inicio y «Usar mi línea» usan la misma
+ * regla: si Inicio muestra un disponible que no alcanza al mínimo, lo dice ahí mismo en vez de dejar
+ * entrar y rechazar después.
+ */
+export function lineAccess(
+  profile: Pick<Profile, 'credit_available_usd' | 'credit_product'> | null | undefined,
+  rate?: Money | null,
+): LineAccess {
+  const product = profile?.credit_product;
+  const available = toBig(profile?.credit_available_usd);
+  const productMax = product ? toBig(product.max_amount_usd) : available;
+  const maxUsd = (productMax.lt(available) ? productMax : available).toFixed(2);
+  const minUsd = product ? Math.max(AMOUNT_STEP, Math.ceil(Number(product.min_amount_usd))) : AMOUNT_STEP;
+  const base = { maxUsd, minUsd };
+  if (!profile) return { ...base, canRequest: false, reason: null, message: null };
+  if (product === null)
+    return {
+      ...base,
+      canRequest: false,
+      reason: 'no_product',
+      message: 'Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa.',
+    };
+  if (Number(maxUsd) >= minUsd) return { ...base, canRequest: true, reason: null, message: null };
+  if (!available.gt(0))
+    return {
+      ...base,
+      canRequest: false,
+      reason: 'no_credit',
+      message: 'Ahora no tienes cupo disponible. Cuando pagues tus cuotas, se libera.',
+    };
+  const money = (usd: Money) => {
+    const b = toBs(usd, rate);
+    return b ? `${formatBs(b)} (≈ ${formatUsd(usd)})` : formatUsd(usd);
+  };
+  return {
+    ...base,
+    canRequest: false,
+    reason: 'below_min',
+    message: `Tienes ${money(available.toFixed(2))} disponibles, pero el monto mínimo de un crédito es ${money(
+      minUsd.toFixed(2),
+    )}. Cuando pagues tus cuotas se libera más cupo.`,
+  };
 }

@@ -27,6 +27,37 @@ export function normalizeAmountInput(input: string): string {
   return toBig(plain).toFixed(2);
 }
 
+/**
+ * Formato en vivo de un campo de monto: se escribe de izquierda a derecha y los puntos de miles se
+ * ponen solos («1234» → «1.234»; «1234,5» → «1.234,5»). La coma decimal la marca quien escribe; un
+ * punto tecleado al final vale como coma, porque el teclado numérico no siempre trae coma. Máximo
+ * 2 decimales. Lo que no sea dígito se descarta.
+ */
+export function formatAmountTyping(input: string): string {
+  let s = input.replace(/[^\d.,]/g, '');
+  if (s.endsWith('.') && !s.includes(',')) s = `${s.slice(0, -1)},`;
+  s = s.split('.').join('');
+  const comma = s.indexOf(',');
+  const hasComma = comma >= 0;
+  const intDigits = (hasComma ? s.slice(0, comma) : s).replace(/^0+(?=\d)/, '').slice(0, 12);
+  const dec = hasComma
+    ? s
+        .slice(comma + 1)
+        .split(',')
+        .join('')
+        .slice(0, 2)
+    : '';
+  if (!intDigits && !hasComma) return '';
+  return `${group(intDigits || '0')}${hasComma ? `,${dec}` : ''}`;
+}
+
+/** Lo escrito con `formatAmountTyping` («1.234,5») como dinero («1234.50»); '' si aún no es un monto. */
+export function typedAmountToMoney(text: string): Money {
+  const plain = text.split('.').join('').replace(',', '.');
+  if (!/^\d+(\.\d{0,2})?$/.test(plain)) return '';
+  return toBig(plain).toFixed(2);
+}
+
 function group(intPart: string): string {
   return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }

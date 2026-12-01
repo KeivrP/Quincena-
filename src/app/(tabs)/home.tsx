@@ -9,11 +9,18 @@ import { useAuth } from '../../auth/AuthProvider';
 import { ExtraCreditCard } from '../../components/ExtraCreditCard';
 import { BrandCard, ProgressBar } from '../../components/rial';
 import { HomeCreditRow, NextPaymentRow, PromoCarousel } from '../../components/rial/linea/HomeParts';
-import { creditView, nextPayment, shortDate, toBs, type CreditView } from '../../components/rial/linea/model';
+import {
+  creditView,
+  lineAccess,
+  nextPayment,
+  shortDate,
+  toBs,
+  type CreditView,
+} from '../../components/rial/linea/model';
 import { PillButton, SectionHead } from '../../components/rial/linea/parts';
 import { Banner } from '../../components/ui';
 import { cachedBranding, syncBranding, type CachedBranding } from '../../lib/branding';
-import { formatBs, formatUsd, ratio, toBig } from '../../lib/money';
+import { formatBs, formatUsd, ratio } from '../../lib/money';
 import { authenticateWithDevice, canUseDeviceLock } from '../../security/device';
 import { fonts, palette } from '../../theme';
 
@@ -107,11 +114,14 @@ export default function Home() {
   const next = nextPayment(cal);
   const inReview = credits.some((c) => c.inReview);
   const noProduct = profile ? profile.credit_product === null : false;
+  // Con cupo por debajo del mínimo (o sin cupo) no se deja entrar para rechazar después: se explica aquí
+  const access = lineAccess(profile, rate);
+  const blocked = !!profile && !access.canRequest;
   const bs = (usd: string | undefined, b: string | null) => (b ? formatBs(b) : formatUsd(usd));
 
   const back = (
     <View style={{ flex: 1, gap: 6 }}>
-      <Text style={styles.onCardCaption}>Disponible para pedir</Text>
+      <Text style={styles.onCardCaption}>{blocked ? 'Tu disponible' : 'Disponible para pedir'}</Text>
       <Text style={styles.onCardAmount} numberOfLines={1} adjustsFontSizeToFit>
         {bs(profile?.credit_available_usd, availBs)}
       </Text>
@@ -172,9 +182,7 @@ export default function Home() {
           back={back}
         />
         <Text style={styles.eyeHint}>
-          {revealed
-            ? 'Toca el ojo para ocultar tu saldo'
-            : 'Toca el ojo y confirma con tu huella para ver tu saldo'}
+          {revealed ? 'Toca el ojo para ocultar tu saldo' : 'Toca el ojo y confirma con tu huella para ver tu saldo'}
         </Text>
 
         {error ? <Banner tone="error" message={error} /> : null}
@@ -186,16 +194,17 @@ export default function Home() {
           />
         ) : null}
         {noProduct ? (
-          <Banner tone="info" message="Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa." />
+          <Banner
+            tone="info"
+            message="Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa."
+          />
         ) : null}
 
-        <PillButton title="Usar mi línea" onPress={() => router.push('/request')} disabled={noProduct} />
+        <PillButton title="Usar mi línea" onPress={() => router.push('/request')} disabled={blocked} />
+        {blocked && !noProduct && access.message ? <Text style={styles.lineNote}>{access.message}</Text> : null}
 
         {next ? (
-          <NextPaymentRow
-            next={next}
-            onPay={() => router.push({ pathname: '/pay', params: { kind: 'next_due' } })}
-          />
+          <NextPaymentRow next={next} onPay={() => router.push({ pathname: '/pay', params: { kind: 'next_due' } })} />
         ) : null}
 
         {extra ? (
@@ -216,7 +225,7 @@ export default function Home() {
           <View style={styles.empty}>
             <Text style={styles.emptyText}>
               Todavía no tienes créditos.{' '}
-              {toBig(profile?.credit_available_usd).gt(0) && !noProduct
+              {access.canRequest
                 ? `Puedes pedir hasta ${bs(profile?.credit_available_usd, availBs)} cuando lo necesites.`
                 : ''}
             </Text>
@@ -236,7 +245,13 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   content: { gap: 14, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 32 },
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4, paddingHorizontal: 2 },
+  top: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+  },
   logo: { height: 26, width: 68 },
   avatar: {
     width: 40,
@@ -271,6 +286,14 @@ const styles = StyleSheet.create({
   onCardNextLabel: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.sobreTarjeta },
   onCardNextValue: { fontFamily: fonts.bold, fontSize: 12.5, color: palette.blanco, fontVariant: ['tabular-nums'] },
   empty: { padding: 16, borderRadius: 20, backgroundColor: palette.blanco },
+  lineNote: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: palette.texto,
+    textAlign: 'center',
+    marginTop: -4,
+  },
   emptyText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.texto },
   forYou: { paddingTop: 6, paddingHorizontal: 2, fontFamily: fonts.extrabold, fontSize: 15, color: palette.tinta },
 });

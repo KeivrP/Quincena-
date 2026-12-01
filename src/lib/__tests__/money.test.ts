@@ -1,4 +1,14 @@
-import { formatAmount, formatBs, formatUsd, isValidAmount, normalizeAmountInput, ratio, toBig } from '../money';
+import {
+  formatAmount,
+  formatAmountTyping,
+  typedAmountToMoney,
+  formatBs,
+  formatUsd,
+  isValidAmount,
+  normalizeAmountInput,
+  ratio,
+  toBig,
+} from '../money';
 
 describe('toBig', () => {
   it('convierte strings decimales sin pasar por float', () => {
@@ -57,4 +67,34 @@ describe('ratio', () => {
     expect(ratio('-5', '600')).toBe(0);
   });
   it('devuelve 0 si el total es 0', () => expect(ratio('10', '0')).toBe(0));
+});
+
+describe('formatAmountTyping: campo de monto con formato en vivo', () => {
+  it.each([
+    ['1', '1'],
+    ['12', '12'],
+    ['1234', '1.234'],
+    ['1.2345', '12.345'],
+    ['1234567', '1.234.567'],
+    ['1.234,', '1.234,'],
+    ['1.234,5', '1.234,5'],
+    ['1.234,567', '1.234,56'],
+    ['1.234.', '1.234,'],
+    ['12.', '12,'],
+    [',5', '0,5'],
+    ['007', '7'],
+    ['1.00', '100'],
+    ['12a3', '123'],
+    ['', ''],
+  ])('%p → %p', (input, out) => expect(formatAmountTyping(input)).toBe(out));
+});
+
+describe('typedAmountToMoney', () => {
+  it.each([
+    ['1.234', '1234.00'],
+    ['1.234,5', '1234.50'],
+    ['1.234,', '1234.00'],
+    ['0,5', '0.50'],
+    ['', ''],
+  ])('%p → %p', (input, out) => expect(typedAmountToMoney(input)).toBe(out));
 });
