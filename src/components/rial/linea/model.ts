@@ -268,8 +268,8 @@ export function movementText(m: Movement): { title: string; subtitle: string } {
 
 // ---------- ¿Puede usar la línea? ----------
 
-/** Paso de la barra de monto de «Usar mi línea», en dólares. */
-export const AMOUNT_STEP = 5;
+/** Paso de la barra de monto de «Usar mi línea»: de dólar en dólar (antes iba de 5 en 5 y el monto saltaba). */
+export const AMOUNT_STEP = 1;
 
 export interface LineAccess {
   canRequest: boolean;
