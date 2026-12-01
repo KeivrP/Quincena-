@@ -1,10 +1,12 @@
 import {
-  Poppins_400Regular,
-  Poppins_500Medium,
-  Poppins_600SemiBold,
-  Poppins_700Bold,
+  Geist_400Regular,
+  Geist_500Medium,
+  Geist_600SemiBold,
+  Geist_700Bold,
+  Geist_800ExtraBold,
+  Geist_900Black,
   useFonts,
-} from '@expo-google-fonts/poppins';
+} from '@expo-google-fonts/geist';
 import { router, SplashScreen } from 'expo-router';
 import { Stack } from 'expo-router/stack';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +20,14 @@ SplashScreen.preventAutoHideAsync();
 
 function RootStack() {
   const { status } = useAuth();
-  const [fontsLoaded] = useFonts({ Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold });
+  const [fontsLoaded] = useFonts({
+    Geist_400Regular,
+    Geist_500Medium,
+    Geist_600SemiBold,
+    Geist_700Bold,
+    Geist_800ExtraBold,
+    Geist_900Black,
+  });
   const ready = fontsLoaded && status !== 'loading';
   const prevStatus = useRef(status);
 

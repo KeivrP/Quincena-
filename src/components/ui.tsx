@@ -354,7 +354,7 @@ export function Logo({ size = 64, light }: { size?: number; light?: boolean }) {
 
 /**
  * Logo de Rial ½: el mismo del portal web (Displata-Portal, src/components/layout/Logo.tsx).
- * «Rial ½» en Poppins Bold, interletrado -0.03em, azul marino y el «½» en esmeralda. `light` es
+ * «Rial ½» en Geist Bold, interletrado -0.03em, azul marino y el «½» en esmeralda. `light` es
  * el tono inverso del portal: blanco, para fondos azul marino. Tamaños del portal: sm 20, md 24,
  * lg 36.
  */

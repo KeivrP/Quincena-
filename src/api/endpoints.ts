@@ -4,23 +4,49 @@ import { ApiError } from './errors';
 import { withIdempotency } from './idempotency';
 import type {
   Bank,
+  Branding,
   CreditAgreement,
   CreditProduct,
   CurrentUser,
+  DataChangeField,
+  DataChangeRequest,
   DeviceSession,
   DirectPaymentRequest,
+  EmployeePayment,
+  EmployeePaymentRequest,
   ExtraCreditRequest,
   ExtraCreditStatus,
+  InstallmentsCalendar,
   LoanApplicationResult,
   Loan,
   LoanDetail,
   LoanQuote,
   LoanRequestOutcome,
+  Movements,
+  PaymentOptions,
   PaymentTransaction,
   PayoutAccount,
+  PayoutAccountCreate,
+  PayoutAccountItem,
   Profile,
+  Promotion,
+  PromotionPlacement,
   TokenPair,
 } from './types';
+
+/** `?a=1&b=2` sin los parámetros vacíos. */
+function query(params: Record<string, string | number | undefined | null>): string {
+  const qs = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join('&');
+  return qs ? `?${qs}` : '';
+}
+
+/** Lista que el backend puede devolver plana o paginada (`{ items, total, … }`). */
+function itemsOf<T>(data: T[] | { items: T[] }): T[] {
+  return Array.isArray(data) ? data : data.items;
+}
 
 // Rutas y formas de la "Guía definitiva de la API — App móvil del trabajador" (2026-11-16),
 // verificada contra el backend en main. Si el servidor cambia algo, se corrige SOLO aquí.
@@ -169,6 +195,80 @@ export const appApi = {
         timeoutMs: PAYMENT_TIMEOUT_MS,
       }),
     ),
+
+  // ---------- «Vive la experiencia Rial» (guía del 30/11/2026) ----------
+
+  /** Marca de la empresa. El perfil ya la trae embebida: esto es para refrescarla aparte. */
+  branding: () => request<Branding>('/app/branding'),
+
+  /** Promociones activas (máximo 10), ya ordenadas por el backend. */
+  promotions: (placement: PromotionPlacement = 'home') =>
+    request<Promotion[]>(`/app/promotions${query({ placement })}`),
+
+  /** Montos preconstruidos (próxima cuota, todo el mes, todo) y la cuenta a la que pagar. */
+  paymentOptions: (month?: string) => request<PaymentOptions>(`/app/payment-options${query({ month })}`),
+
+  /**
+   * Un pago móvil que se reparte entre TODOS los créditos activos, de la cuota más antigua a la más
+   * nueva. Uno solo de `amount_usd` / `amount_bs` (se recomienda `amount_bs`: es lo que valida el
+   * banco). Mismas reglas de reintento que el abono por crédito.
+   */
+  pay: (body: EmployeePaymentRequest) =>
+    withIdempotency('employee-payment', body, (key) =>
+      request<EmployeePayment>('/app/payments', {
+        method: 'POST',
+        body,
+        idempotencyKey: key,
+        timeoutMs: PAYMENT_TIMEOUT_MS,
+      }),
+    ),
+
+  /** Lo recibido y lo pagado, del más reciente al más antiguo, con el resumen del mes. */
+  movements: (q: { type?: 'received' | 'paid'; month?: string; limit?: number; offset?: number } = {}) =>
+    request<Movements>(`/app/movements${query(q)}`),
+
+  /** Calendario de cuotas. Sin rango: del mes anterior al siguiente (máximo 400 días). */
+  installments: (q: { from?: string; to?: string } = {}) =>
+    request<InstallmentsCalendar>(`/app/installments${query(q)}`),
+
+  /** Cuentas de pago móvil (hasta 3), la principal primero. */
+  payoutAccounts: () => request<PayoutAccountItem[]>('/app/payout-accounts'),
+
+  /**
+   * La primera cuenta no pide contraseña y queda principal; cualquier otra exige `current_password`.
+   * Hacer principal una cuenta activa la espera de desembolsos (`payout_account_recently_changed`).
+   */
+  addPayoutAccount: (body: PayoutAccountCreate) =>
+    request<PayoutAccountItem>('/app/payout-accounts', { method: 'POST', body }),
+
+  /** Devuelve la lista actualizada. Cambiar a la que ya es principal no hace nada (200). */
+  makePrimaryPayoutAccount: (id: string, current_password: string) =>
+    request<PayoutAccountItem[]>(`/app/payout-accounts/${encodeURIComponent(id)}/make-primary`, {
+      method: 'POST',
+      body: { current_password },
+    }),
+
+  /** Devuelve la lista actualizada. La principal no se puede borrar (409 `cannot_remove_primary`). */
+  removePayoutAccount: (id: string, current_password: string) =>
+    request<PayoutAccountItem[]>(`/app/payout-accounts/${encodeURIComponent(id)}/remove`, {
+      method: 'POST',
+      body: { current_password },
+    }),
+
+  /** Pide a RRHH cambiar nombre, teléfono o correo (la cédula no se puede). Una pendiente por dato. */
+  requestDataChange: (field: DataChangeField, requested_value: string, note?: string) =>
+    request<DataChangeRequest>('/app/data-change-requests', {
+      method: 'POST',
+      body: { field, requested_value, ...(note ? { note } : {}) },
+    }),
+
+  /** Mis solicitudes, la más reciente primero. */
+  dataChangeRequests: async () =>
+    itemsOf(await request<DataChangeRequest[] | { items: DataChangeRequest[] }>('/app/data-change-requests')),
+
+  /** Retira una solicitud pendiente (409 `request_not_pending` si ya se resolvió). */
+  cancelDataChange: (id: string) =>
+    request<DataChangeRequest>(`/app/data-change-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
 
   // ---------- Extra-crédito: un monto por encima del cupo, que aprueba RRHH ----------
 

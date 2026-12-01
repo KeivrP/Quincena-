@@ -6,6 +6,8 @@ jest.mock('expo-secure-store', () => {
   return {
     __store: store,
     AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY',
+    WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: 'WHEN_PASSCODE_SET_THIS_DEVICE_ONLY',
+    canUseBiometricAuthentication: jest.fn(() => true),
     getItemAsync: jest.fn(async (k) => (store.has(k) ? store.get(k) : null)),
     setItemAsync: jest.fn(async (k, v) => {
       store.set(k, v);

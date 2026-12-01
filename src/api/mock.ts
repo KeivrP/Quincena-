@@ -1,6 +1,22 @@
 import Big from 'big.js';
 import * as Crypto from 'expo-crypto';
-import type { AmortizationMethod, ExtraCreditRequest, Loan, LoanDetail, LoanInstallment, Profile } from './types';
+import type {
+  AmortizationMethod,
+  Branding,
+  CalendarInstallment,
+  CalendarMonth,
+  DataChangeField,
+  DataChangeRequest,
+  ExtraCreditRequest,
+  Loan,
+  LoanDetail,
+  LoanInstallment,
+  Movement,
+  PaymentOption,
+  PayoutAccountItem,
+  Profile,
+  Promotion,
+} from './types';
 
 // Servidor simulado en memoria para ver la app sin credenciales (EXPO_PUBLIC_USE_MOCK=1).
 // Reproduce los valores mágicos del banco simulado del backend:
@@ -14,6 +30,11 @@ import type { AmortizationMethod, ExtraCreditRequest, Loan, LoanDetail, LoanInst
 //   todavía dentro de la gracia (chip "En gracia hasta…").
 // Abonos (guía §10): cada referencia por banco se usa una sola vez (409 reference_already_used);
 //   un monto mayor a la deuda da 422 con extra.outstanding_usd.
+// Pago único (POST /app/payments, guía Rial §3): se reparte entre todos los créditos activos, de la
+//   cuota más antigua a la más nueva; referencia SIMFAIL… → 422 payment_not_validated.
+// Datos de demo («Vive la experiencia Rial»): fuera de las pruebas, el mock arranca con una cuenta ya
+//   activada, 2 créditos activos, 2 cuentas de cobro, pagos y promociones (EXPO_PUBLIC_MOCK_SCENARIO=nuevo
+//   arranca vacío para recorrer la activación). Las pruebas llaman a `seedDemoData()` a mano.
 // Formas calcadas de `src/disglobal/modules/*/schemas.py` del backend real.
 
 const RATE = '38.50';
@@ -23,7 +44,22 @@ const state = {
   password: 'Temporal123',
   mustChange: true,
   agreementSigned: false,
-  payout: null as { bank_code: string; phone: string; national_id: string } | null,
+  /** Hasta 3 cuentas de pago móvil; la `is_primary` es la de los endpoints viejos /app/payout-account. */
+  payoutAccounts: [] as (PayoutAccountItem & { national_id: string })[],
+  /** Pagos aplicados (abonos y pago único), para /app/movements. */
+  payments: [] as {
+    id: string;
+    occurred_at: string;
+    amount_usd: string;
+    amount_bs: string;
+    bank_code: string;
+    reference: string;
+    loans: { loan_id: string; installment_sequences: number[] }[];
+  }[],
+  dataChanges: [] as DataChangeRequest[],
+  phone: '584142713005',
+  fullName: 'María Fernanda Pérez',
+  email: 'maria.perez@demo.com',
   limit: '600.00',
   loans: [] as LoanDetail[],
   extraCredits: [] as ExtraCreditRequest[],
@@ -90,6 +126,347 @@ function addDays(days: number): string {
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+const today = () => new Date().toISOString().slice(0, 10);
+const BIG_ROUND_UP = 3;
+/** USD → Bs a la tasa de hoy, redondeado HACIA ARRIBA al céntimo (guía Rial, convenciones). */
+const bsOf = (usd: Big | string) => new Big(usd).times(RATE).round(2, BIG_ROUND_UP).toFixed(2);
+
+const BANK_NAMES: Record<string, string> = {
+  '0102': 'Banco de Venezuela',
+  '0105': 'Banco Mercantil',
+  '0108': 'BBVA Provincial',
+  '0134': 'Banesco',
+  '0171': 'Banco Activo',
+  '0191': 'BNC',
+};
+
+const primaryAccount = () => state.payoutAccounts.find((a) => a.is_primary) ?? null;
+const publicAccount = ({ national_id: _n, ...a }: PayoutAccountItem & { national_id: string }): PayoutAccountItem => a;
+const accountList = () =>
+  [...state.payoutAccounts].sort((a, b) => Number(b.is_primary) - Number(a.is_primary)).map(publicAccount);
+
+/** Lo pendiente de un crédito (cuotas no pagadas). */
+const owedOf = (loan: LoanDetail) =>
+  loan.installments.reduce((a, i) => a.plus(i.status === 'paid' ? 0 : i.outstanding_usd), new Big(0));
+
+/**
+ * Aplica un monto a UN crédito como el backend: cuota más antigua primero; dentro de la cuota,
+ * interés/comisión → capital (en el mock no hay mora). Marca cuotas y crédito pagados.
+ */
+function applyToLoan(loan: LoanDetail, amount: Big): { principal: Big; interest: Big; touched: number[] } {
+  let remaining = amount;
+  let principalTotal = new Big(0);
+  let interestTotal = new Big(0);
+  const touched: number[] = [];
+  for (const inst of loan.installments) {
+    if (remaining.lte(0)) break;
+    if (inst.status === 'paid') continue;
+    const instOutstanding = new Big(inst.outstanding_usd);
+    const apply = remaining.lt(instOutstanding) ? remaining : instOutstanding;
+    const interestDue = new Big(inst.interest_or_fee_component_usd).minus(inst.paid_fee_interest_usd);
+    const interest = apply.lt(interestDue) ? apply : interestDue;
+    const principal = apply.minus(interest);
+    inst.paid_fee_interest_usd = new Big(inst.paid_fee_interest_usd).plus(interest).toFixed(2);
+    inst.paid_principal_usd = new Big(inst.paid_principal_usd).plus(principal).toFixed(2);
+    interestTotal = interestTotal.plus(interest);
+    principalTotal = principalTotal.plus(principal);
+    inst.outstanding_usd = new Big(inst.outstanding_usd).minus(apply).toFixed(2);
+    inst.outstanding_interest_or_fee_usd = new Big(inst.interest_or_fee_component_usd)
+      .minus(inst.paid_fee_interest_usd)
+      .toFixed(2);
+    inst.outstanding_principal_usd = new Big(inst.principal_component_usd).minus(inst.paid_principal_usd).toFixed(2);
+    remaining = remaining.minus(apply);
+    touched.push(inst.sequence_number);
+    if (new Big(inst.outstanding_usd).eq(0)) {
+      inst.status = 'paid';
+      inst.paid_at = new Date().toISOString();
+    }
+  }
+  if (loan.installments.every((i) => i.status === 'paid')) {
+    loan.status = 'paid_off';
+    loan.paid_off_at = new Date().toISOString();
+  }
+  return { principal: principalTotal, interest: interestTotal, touched };
+}
+
+/** Cuotas pendientes de todos los créditos activos, de la más antigua a la más nueva. */
+function pendingInstallments() {
+  return state.loans
+    .filter((l) => l.status === 'active')
+    .flatMap((loan) => loan.installments.filter((i) => i.status !== 'paid').map((inst) => ({ loan, inst })))
+    .sort((a, b) => a.inst.due_date.localeCompare(b.inst.due_date) || a.loan.id.localeCompare(b.loan.id));
+}
+
+const lastDayOfMonth = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+
+function paymentOptionsFor(month?: string): PaymentOption[] {
+  const pending = pendingInstallments();
+  if (!pending.length) return [];
+  const sumOf = (rows: typeof pending) => rows.reduce((a, r) => a.plus(r.inst.outstanding_usd), new Big(0));
+  const option = (kind: PaymentOption['kind'], rows: typeof pending, due: string | null): PaymentOption => ({
+    kind,
+    amount_usd: sumOf(rows).toFixed(2),
+    amount_bs: bsOf(sumOf(rows)),
+    installments_count: rows.length,
+    loans_count: new Set(rows.map((r) => r.loan.id)).size,
+    due_date: due,
+  });
+  const nextDate = pending[0].inst.due_date;
+  const end = lastDayOfMonth(month ?? today().slice(0, 7));
+  return [
+    option(
+      'next_due',
+      pending.filter((r) => r.inst.due_date <= nextDate),
+      nextDate,
+    ),
+    option(
+      'through_month',
+      pending.filter((r) => r.inst.due_date <= end),
+      null,
+    ),
+    option('total', pending, null),
+  ];
+}
+
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+function calendar(from: string, to: string) {
+  const now = today();
+  const items: CalendarInstallment[] = state.loans
+    .filter((l) => l.status === 'active' || l.status === 'paid_off')
+    .flatMap((loan) => {
+      const total = new Big(loan.total_payable_usd);
+      const paidAll = loan.installments.reduce(
+        (a, i) => a.plus(i.paid_principal_usd).plus(i.paid_fee_interest_usd),
+        new Big(0),
+      );
+      const percent = total.gt(0) ? paidAll.div(total).times(100).toFixed(3) : '0.000';
+      return loan.installments
+        .filter((i) => i.status !== 'cancelled' && i.due_date >= from && i.due_date <= to)
+        .map((i) => {
+          const paid = new Big(i.paid_principal_usd).plus(i.paid_fee_interest_usd).plus(i.mora_paid_usd);
+          const status: CalendarInstallment['status'] =
+            i.status === 'paid' ? 'paid' : i.due_date < now ? 'overdue' : 'scheduled';
+          return {
+            installment_id: `${loan.id}-${i.sequence_number}`,
+            loan_id: loan.id,
+            loan_principal_usd: loan.principal_usd,
+            loan_disbursed_on: loan.disbursed_at?.slice(0, 10) ?? null,
+            sequence_number: i.sequence_number,
+            installments_count: loan.installments_count,
+            is_last: i.sequence_number === loan.installments_count,
+            due_date: i.due_date,
+            days_until_due: daysBetween(now, i.due_date),
+            total_amount_usd: i.total_amount_usd,
+            total_amount_bs: bsOf(i.total_amount_usd),
+            outstanding_usd: i.outstanding_usd,
+            outstanding_bs: bsOf(i.outstanding_usd),
+            mora_usd: i.outstanding_mora_usd ?? '0.00',
+            paid_usd: paid.toFixed(2),
+            status,
+            paid_at: i.paid_at,
+            loan_paid_percent: percent,
+          };
+        });
+    })
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const months = new Map<string, CalendarMonth>();
+  for (const it of items) {
+    const key = it.due_date.slice(0, 7);
+    const m = months.get(key) ?? {
+      month: key,
+      total_due_usd: '0.00',
+      total_due_bs: '0.00',
+      pending_count: 0,
+      paid_count: 0,
+      by_loan: [],
+    };
+    if (it.status === 'paid') m.paid_count += 1;
+    else {
+      m.pending_count += 1;
+      m.total_due_usd = new Big(m.total_due_usd).plus(it.outstanding_usd).toFixed(2);
+      m.total_due_bs = bsOf(m.total_due_usd);
+      const row = m.by_loan.find((b) => b.loan_id === it.loan_id);
+      if (row) {
+        row.outstanding_usd = new Big(row.outstanding_usd).plus(it.outstanding_usd).toFixed(2);
+        row.outstanding_bs = bsOf(row.outstanding_usd);
+      } else
+        m.by_loan.push({ loan_id: it.loan_id, outstanding_usd: it.outstanding_usd, outstanding_bs: it.outstanding_bs });
+    }
+    months.set(key, m);
+  }
+  return { today: now, usd_to_bs_rate: RATE, fx_rate_date: now, items, months: [...months.values()] };
+}
+
+function movementsFor(type: string | null, month: string | null, limit: number, offset: number) {
+  const disbursements: Movement[] = state.loans
+    .filter((l) => l.disbursed_at || l.status === 'disbursement_failed')
+    .map((l) => ({
+      id: l.id,
+      kind: 'disbursement',
+      direction: 'in',
+      occurred_at: l.disbursed_at ?? l.requested_at,
+      occurred_on: (l.disbursed_at ?? l.requested_at).slice(0, 10),
+      amount_usd: l.principal_usd,
+      amount_bs: l.principal_bs ?? null,
+      status: l.status === 'disbursement_failed' ? 'in_review' : 'received',
+      bank_code: primaryAccount()?.bank_code ?? null,
+      bank_name: primaryAccount()?.bank_name ?? null,
+      reference: l.disbursed_at ? `0012${l.id.slice(0, 4)}` : null,
+      loans: [
+        {
+          loan_id: l.id,
+          principal_usd: l.principal_usd,
+          disbursed_on: l.disbursed_at?.slice(0, 10) ?? null,
+          installments_count: l.installments_count,
+          installment_sequences: [],
+        },
+      ],
+    }));
+  const paid: Movement[] = state.payments.map((pay) => ({
+    id: pay.id,
+    kind: 'direct_payment',
+    direction: 'out',
+    occurred_at: pay.occurred_at,
+    occurred_on: pay.occurred_at.slice(0, 10),
+    amount_usd: pay.amount_usd,
+    amount_bs: pay.amount_bs,
+    status: 'validated',
+    bank_code: pay.bank_code,
+    bank_name: BANK_NAMES[pay.bank_code] ?? null,
+    reference: pay.reference,
+    loans: pay.loans.map((r) => {
+      const l = state.loans.find((x) => x.id === r.loan_id);
+      return {
+        loan_id: r.loan_id,
+        principal_usd: l?.principal_usd ?? '0.00',
+        disbursed_on: l?.disbursed_at?.slice(0, 10) ?? null,
+        installments_count: l?.installments_count ?? 0,
+        installment_sequences: r.installment_sequences,
+      };
+    }),
+  }));
+  const all = [...disbursements, ...paid]
+    .filter((m) => !type || (type === 'received' ? m.kind === 'disbursement' : m.kind !== 'disbursement'))
+    .filter((m) => !month || m.occurred_on.startsWith(month))
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const summaryMonth = month ?? today().slice(0, 7);
+  const inMonth = [...disbursements, ...paid].filter((m) => m.occurred_on.startsWith(summaryMonth));
+  const sum = (rows: Movement[], f: (m: Movement) => string | null) =>
+    rows.reduce((a, m) => a.plus(f(m) ?? '0'), new Big(0)).toFixed(2);
+  const received = inMonth.filter((m) => m.kind === 'disbursement' && m.status === 'received');
+  const out = inMonth.filter((m) => m.kind !== 'disbursement');
+  return {
+    month: summaryMonth,
+    summary: {
+      received_usd: sum(received, (m) => m.amount_usd),
+      received_bs: sum(received, (m) => m.amount_bs),
+      paid_usd: sum(out, (m) => m.amount_usd),
+      paid_bs: sum(out, (m) => m.amount_bs),
+    },
+    items: all.slice(offset, offset + limit),
+    total: all.length,
+    limit,
+    offset,
+  };
+}
+
+/** Marca de una empresa demo (la del prototipo, Tranred). Sin logo: la app usa la marca Rial ½. */
+const DEMO_BRANDING: Branding = {
+  tenant_id: '00000000-0000-0000-0000-00000000000a',
+  display_name: 'Distribuidora Demo',
+  short_name: 'Distribuidora Demo',
+  legal_name: 'Distribuidora Demo QA, C.A.',
+  logo_url: null,
+  mark_url: null,
+  colors: {
+    primary: '#1D4590',
+    secondary: '#53BFC4',
+    card_gradient: { start: '#1D4590', mid: '#0B1D45', end: '#050D22' },
+    card_glow: '#53BFC4',
+  },
+  version: 1,
+  updated_at: '2026-11-30T12:00:00Z',
+};
+
+const DEMO_PROMOTIONS: Promotion[] = [
+  {
+    id: 'promo-onb-1',
+    placement: 'onboarding',
+    tag: 'PUBLICIDAD',
+    tag_color: '#2556E2',
+    headline: null,
+    title: 'Jornada visual para el equipo Distribuidora Demo',
+    subtitle: 'Examen de la vista en tu oficina. Tus lentes los pagas en cuotas con Rial ½.',
+    cta_label: null,
+    cta_action: 'none',
+    cta_url: null,
+    image_url: null,
+    image_focus: null,
+    exclusive_for_company: true,
+    ends_at: null,
+  },
+  {
+    id: 'promo-onb-2',
+    placement: 'onboarding',
+    tag: 'PUBLICIDAD',
+    tag_color: '#2556E2',
+    headline: '50 %',
+    title: 'Lunch Fest: el 2do plato al 50 %',
+    subtitle: 'Lunes, miércoles y viernes en El Corte Fino, de 11:00 a. m. a 3:00 p. m.',
+    cta_label: null,
+    cta_action: 'none',
+    cta_url: null,
+    image_url: null,
+    image_focus: null,
+    exclusive_for_company: false,
+    ends_at: null,
+  },
+  {
+    id: 'promo-home-1',
+    placement: 'home',
+    tag: 'PUBLICIDAD',
+    tag_color: '#2556E2',
+    headline: '20% dcto.',
+    title: 'Beneficio para Distribuidora Demo',
+    subtitle: 'Solo este mes',
+    cta_label: 'Ver más',
+    cta_action: 'open_url',
+    cta_url: 'https://rial.example/promo',
+    image_url: null,
+    image_focus: '70% 60%',
+    exclusive_for_company: true,
+    ends_at: '2026-12-31T23:59:59Z',
+  },
+  {
+    id: 'promo-home-2',
+    placement: 'home',
+    tag: 'RIAL ½',
+    tag_color: '#1EC795',
+    headline: null,
+    title: 'Usa tu línea y recibe en segundos',
+    subtitle: 'El dinero llega a tu pago móvil.',
+    cta_label: 'Usar mi línea',
+    cta_action: 'request_loan',
+    cta_url: null,
+    image_url: null,
+    image_focus: null,
+    exclusive_for_company: false,
+    ends_at: null,
+  },
+];
+
+const PHONE_RE = /^(?:58|0)?(412|414|416|424|426)(\d{7})$/;
+/** "0414-1234567" → "584141234567"; null si no es un móvil venezolano. */
+const normalizePhone = (raw: string) => {
+  const m = PHONE_RE.exec(String(raw ?? '').replace(/\D/g, ''));
+  return m ? `58${m[1]}${m[2]}` : null;
+};
 
 const INSTALLMENTS_COUNT = 3;
 const SAMPLE_PDF = 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf';
@@ -286,10 +663,14 @@ function resolveExtraCredits() {
 function profile(): Profile {
   const u = used();
   return {
-    full_name: 'María Fernanda Pérez',
+    full_name: state.fullName,
     national_id: 'V18765432',
-    email: 'maria.perez@demo.com',
+    phone: state.phone,
+    email: state.email,
     company_legal_name: 'Distribuidora Demo QA, C.A.',
+    company_short_name: DEMO_BRANDING.display_name,
+    branding: DEMO_BRANDING,
+    pending_change_requests: state.dataChanges.filter((r) => r.status === 'pending').map((r) => r.field),
     employment_status: 'active',
     payment_frequency: 'monthly',
     salary_per_period_usd: '400.00',
@@ -298,7 +679,7 @@ function profile(): Profile {
     credit_used_usd: u.toFixed(2),
     credit_available_usd: new Big(state.limit).minus(u).toFixed(2),
     credit_agreement_signed: state.agreementSigned,
-    payout_registered: !!state.payout,
+    payout_registered: !!primaryAccount(),
     payment_destination: { bank_code: '0171', phone: '584141234567', national_id: 'J401234567' },
     credit_product: PRODUCT,
   };
@@ -326,6 +707,68 @@ function toLoan(l: LoanDetail): Loan {
   const { installments: _installments, receipt_download_url: _r, ...loan } = l;
   return loan;
 }
+
+/** Corre fechas de un crédito sembrado: desembolso hace `daysAgo` días y cuotas cada 30 días. */
+function backdate(loan: LoanDetail, daysAgo: number, firstDueInDays: number) {
+  const disbursed = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  loan.requested_at = loan.created_at = loan.disbursed_at = disbursed;
+  loan.fx_rate_date = disbursed.slice(0, 10);
+  loan.installments.forEach((i, k) => {
+    i.due_date = addDays(firstDueInDays + k * 30);
+    i.mora_grace_ends_on = null;
+  });
+}
+
+/**
+ * Escenario de demo de «Vive la experiencia Rial»: cuenta activada y con contrato, 2 cuentas de cobro,
+ * 2 créditos activos con cuotas en varios meses y un pago ya aplicado. Idempotente.
+ */
+export function seedDemoData() {
+  if (state.loans.length || state.payoutAccounts.length) return;
+  state.mustChange = false;
+  state.agreementSigned = true;
+  const created = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  state.payoutAccounts.push(
+    {
+      id: 'acc-demo-1',
+      bank_code: '0102',
+      bank_name: BANK_NAMES['0102'],
+      phone: '584142713005',
+      national_id: 'V18765432',
+      is_primary: true,
+      created_at: created,
+    },
+    {
+      id: 'acc-demo-2',
+      bank_code: '0134',
+      bank_name: BANK_NAMES['0134'],
+      phone: '584241230099',
+      national_id: 'V18765432',
+      is_primary: false,
+      created_at: created,
+    },
+  );
+  const older = createLoan(buildQuote('200.00'));
+  backdate(older, 35, -5);
+  const newer = createLoan(buildQuote('100.00'));
+  backdate(newer, 10, 20);
+  // La primera cuota del crédito viejo ya se pagó con un abono.
+  const first = older.installments[0];
+  const applied = applyToLoan(older, new Big(first.outstanding_usd));
+  state.payments.push({
+    id: 'pay-demo-1',
+    occurred_at: new Date(Date.now() - 6 * 86_400_000).toISOString(),
+    amount_usd: first.total_amount_usd,
+    amount_bs: bsOf(first.total_amount_usd),
+    bank_code: '0134',
+    reference: '615440',
+    loans: [{ loan_id: older.id, installment_sequences: applied.touched }],
+  });
+  state.usedReferences.add('0134:615440');
+}
+
+// Fuera de las pruebas, el modo demo arranca con datos (EXPO_PUBLIC_MOCK_SCENARIO=nuevo: vacío).
+if (!process.env.JEST_WORKER_ID && process.env.EXPO_PUBLIC_MOCK_SCENARIO !== 'nuevo') seedDemoData();
 
 export async function mockRequest(
   method: string,
@@ -463,16 +906,18 @@ export async function mockRequest(
         { code: '0171', name: 'Banco Activo' },
         { code: '0191', name: 'BNC' },
       ]);
-    case route === 'GET /app/payout-account':
+    case route === 'GET /app/payout-account': {
+      const p = primaryAccount();
       return json(200, {
-        registered: !!state.payout,
-        bank_code: state.payout?.bank_code ?? null,
-        phone: state.payout?.phone ?? null,
-        national_id: state.payout?.national_id ?? null,
-        registered_at: state.payout ? new Date().toISOString() : null,
+        registered: !!p,
+        bank_code: p?.bank_code ?? null,
+        phone: p?.phone ?? null,
+        national_id: p?.national_id ?? null,
+        registered_at: p?.created_at ?? null,
       });
+    }
     case route === 'PUT /app/payout-account': {
-      const p = state.payout;
+      const p = primaryAccount();
       const changed =
         !!p && (p.bank_code !== body.bank_code || p.phone !== body.phone || p.national_id !== body.national_id);
       // Cambiar una cuenta ya registrada pide la contraseña actual (como el backend).
@@ -501,13 +946,27 @@ export async function mockRequest(
           true,
         );
       }
-      state.payout = { bank_code: body.bank_code, phone: body.phone, national_id: body.national_id };
+      const fields = {
+        bank_code: body.bank_code,
+        bank_name: BANK_NAMES[body.bank_code] ?? body.bank_code,
+        phone: body.phone,
+        national_id: body.national_id,
+      };
+      if (p) Object.assign(p, fields);
+      else
+        state.payoutAccounts.push({
+          id: `acc-${Date.now()}`,
+          is_primary: true,
+          created_at: new Date().toISOString(),
+          ...fields,
+        });
+      const saved = primaryAccount()!;
       return json(200, {
         registered: true,
-        bank_code: state.payout.bank_code,
-        phone: state.payout.phone,
-        national_id: state.payout.national_id,
-        registered_at: new Date().toISOString(),
+        bank_code: saved.bank_code,
+        phone: saved.phone,
+        national_id: saved.national_id,
+        registered_at: saved.created_at,
       });
     }
     case route === 'POST /app/loans/quote':
@@ -587,7 +1046,24 @@ export async function mockRequest(
       if (!loan) return problem(404, 'Recurso no encontrado', 'Préstamo no encontrado.', 'not_found');
       if (loan.status !== 'active')
         return problem(409, 'Conflicto', 'Solo se puede abonar a un préstamo activo.', 'conflict');
-      const owed = loan.installments.reduce((a, i) => a.plus(i.status === 'paid' ? 0 : i.outstanding_usd), new Big(0));
+      const owed = owedOf(loan);
+      const hasUsd = body.amount_usd !== undefined && body.amount_usd !== null && body.amount_usd !== '';
+      const hasBs = body.amount_bs !== undefined && body.amount_bs !== null && body.amount_bs !== '';
+      if (hasUsd === hasBs)
+        return problem(
+          422,
+          'Regla de negocio violada',
+          hasUsd ? 'Manda solo un monto.' : 'Falta el monto.',
+          'business_rule_violation',
+          {
+            reason: hasUsd ? 'amount_ambiguous' : 'amount_required',
+          },
+        );
+      if (hasBs) {
+        // Con Bs, el USD sale a la tasa del día del pago; hasta un céntimo de más se ajusta a la deuda.
+        const usd = new Big(body.amount_bs as string).div(RATE).round(2);
+        body.amount_usd = usd.gt(owed) && usd.minus(owed).lte('0.01') ? owed.toFixed(2) : usd.toFixed(2);
+      }
       if (new Big(body.amount_usd as string).gt(owed))
         return problem(
           422,
@@ -600,41 +1076,19 @@ export async function mockRequest(
           },
         );
       state.usedReferences.add(refKey);
-      let toPrincipal = new Big(0);
-      let toInterest = new Big(0);
-      if (loan) {
-        let remaining = new Big(body.amount_usd as string);
-        for (const inst of loan.installments) {
-          if (remaining.lte(0)) break;
-          if (inst.status === 'paid') continue;
-          const instOutstanding = new Big(inst.outstanding_usd);
-          const apply = remaining.lt(instOutstanding) ? remaining : instOutstanding;
-          // Orden del backend: mora → interés/comisión → capital (aquí no hay mora).
-          const interestDue = new Big(inst.interest_or_fee_component_usd).minus(inst.paid_fee_interest_usd);
-          const interest = apply.lt(interestDue) ? apply : interestDue;
-          const principal = apply.minus(interest);
-          inst.paid_fee_interest_usd = new Big(inst.paid_fee_interest_usd).plus(interest).toFixed(2);
-          inst.paid_principal_usd = new Big(inst.paid_principal_usd).plus(principal).toFixed(2);
-          toInterest = toInterest.plus(interest);
-          toPrincipal = toPrincipal.plus(principal);
-          inst.outstanding_usd = new Big(inst.outstanding_usd).minus(apply).toFixed(2);
-          inst.outstanding_interest_or_fee_usd = new Big(inst.interest_or_fee_component_usd)
-            .minus(inst.paid_fee_interest_usd)
-            .toFixed(2);
-          inst.outstanding_principal_usd = new Big(inst.principal_component_usd)
-            .minus(inst.paid_principal_usd)
-            .toFixed(2);
-          remaining = remaining.minus(apply);
-          if (new Big(inst.outstanding_usd).eq(0)) {
-            inst.status = 'paid';
-            inst.paid_at = new Date().toISOString();
-          }
-        }
-        if (loan.installments.every((i) => i.status === 'paid')) {
-          loan.status = 'paid_off';
-          loan.paid_off_at = new Date().toISOString();
-        }
-      }
+      // Orden del backend: mora → interés/comisión → capital (aquí no hay mora).
+      const applied = applyToLoan(loan, new Big(body.amount_usd as string));
+      const toPrincipal = applied.principal;
+      const toInterest = applied.interest;
+      state.payments.unshift({
+        id: `pay-${Date.now()}`,
+        occurred_at: new Date().toISOString(),
+        amount_usd: new Big(body.amount_usd as string).toFixed(2),
+        amount_bs: hasBs ? new Big(body.amount_bs as string).toFixed(2) : bsOf(body.amount_usd as string),
+        bank_code: body.payer_bank_code,
+        reference: String(body.reference),
+        loans: [{ loan_id: loan.id, installment_sequences: applied.touched }],
+      });
       return remember(200, {
         id: `${Date.now()}`,
         loan_id: loanId,
@@ -649,6 +1103,297 @@ export async function mockRequest(
           mora_usd: '0.00',
         },
       });
+    }
+    // ---------- «Vive la experiencia Rial» ----------
+    case route === 'GET /app/branding':
+      return json(200, DEMO_BRANDING);
+    case route.startsWith('GET /app/promotions'): {
+      const placement = new URLSearchParams(path.split('?')[1] ?? '').get('placement') ?? 'home';
+      return json(
+        200,
+        DEMO_PROMOTIONS.filter((x) => x.placement === placement),
+      );
+    }
+    case route.startsWith('GET /app/payment-options'): {
+      const month = new URLSearchParams(path.split('?')[1] ?? '').get('month');
+      if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+        return fieldProblem('month', 'invalid_month', 'Usa el formato AAAA-MM.', 'query');
+      return json(200, {
+        usd_to_bs_rate: RATE,
+        fx_rate_date: today(),
+        options: paymentOptionsFor(month ?? undefined),
+        receiving_account: {
+          bank_code: '0102',
+          bank_name: 'Banco de Venezuela',
+          holder_name: 'Soluciones Financieras',
+          holder_tax_id: 'J123456789',
+          pago_movil_phone: '584141234567',
+          account_number: null,
+          source: 'platform',
+        },
+      });
+    }
+    case route === 'POST /app/payments': {
+      const hasUsd = body.amount_usd !== undefined && body.amount_usd !== null && body.amount_usd !== '';
+      const hasBs = body.amount_bs !== undefined && body.amount_bs !== null && body.amount_bs !== '';
+      if (hasUsd === hasBs)
+        return problem(
+          422,
+          'Regla de negocio violada',
+          hasUsd ? 'Manda solo un monto.' : 'Falta el monto.',
+          'business_rule_violation',
+          {
+            reason: hasUsd ? 'amount_ambiguous' : 'amount_required',
+          },
+        );
+      if (String(body.payment_date) > today())
+        return problem(
+          422,
+          'Regla de negocio violada',
+          'La fecha del pago no puede ser posterior a hoy.',
+          'business_rule_violation',
+          {
+            reason: 'payment_date_in_future',
+          },
+        );
+      const refKey = `${body.payer_bank_code}:${body.reference}`;
+      if (state.usedReferences.has(refKey))
+        return problem(
+          409,
+          'Conflicto',
+          'Esta referencia de pago ya fue utilizada para aplicar un abono.',
+          'conflict',
+          {
+            reason: 'reference_already_used',
+          },
+        );
+      if (String(body.reference).toUpperCase().startsWith('SIMFAIL'))
+        return problem(
+          422,
+          'Regla de negocio violada',
+          'El banco no pudo validar este pago con los datos reportados. Verifica la referencia, el monto y la fecha e intenta de nuevo.',
+          'business_rule_violation',
+          { reason: 'payment_not_validated' },
+        );
+      const pending = pendingInstallments();
+      if (!pending.length)
+        return problem(
+          422,
+          'Regla de negocio violada',
+          'No tienes créditos con saldo pendiente.',
+          'business_rule_violation',
+          {
+            reason: 'employee_has_no_active_loans',
+          },
+        );
+      const owed = pending.reduce((a, r) => a.plus(r.inst.outstanding_usd), new Big(0));
+      let usd = hasBs ? new Big(body.amount_bs).div(RATE).round(2) : new Big(body.amount_usd);
+      if (usd.gt(owed) && usd.minus(owed).lte('0.01')) usd = owed;
+      if (usd.gt(owed))
+        return problem(422, 'Regla de negocio violada', 'El monto supera lo que debes.', 'business_rule_violation', {
+          reason: 'amount_exceeds_debt',
+          outstanding_usd: owed.toFixed(2),
+          outstanding_bs: bsOf(owed),
+        });
+      state.usedReferences.add(refKey);
+      // Cuota más antigua de CUALQUIER crédito primero: se reparte cuota por cuota.
+      let remaining = usd;
+      const perLoan = new Map<string, { principal: Big; interest: Big; touched: number[] }>();
+      for (const { loan, inst } of pending) {
+        if (remaining.lte(0)) break;
+        if (inst.status === 'paid') continue;
+        const chunk = remaining.lt(inst.outstanding_usd) ? remaining : new Big(inst.outstanding_usd);
+        const r = applyToLoan(loan, chunk);
+        const acc = perLoan.get(loan.id) ?? { principal: new Big(0), interest: new Big(0), touched: [] };
+        acc.principal = acc.principal.plus(r.principal);
+        acc.interest = acc.interest.plus(r.interest);
+        r.touched.forEach((n) => !acc.touched.includes(n) && acc.touched.push(n));
+        perLoan.set(loan.id, acc);
+        remaining = remaining.minus(chunk);
+      }
+      const loansOut = [...perLoan.entries()].map(([loanId, a]) => {
+        const loan = state.loans.find((l) => l.id === loanId)!;
+        return {
+          loan_id: loanId,
+          principal_applied_usd: a.principal.toFixed(2),
+          interest_or_fee_applied_usd: a.interest.toFixed(2),
+          mora_applied_usd: '0.00',
+          installments_touched: a.touched,
+          outstanding_usd: owedOf(loan).toFixed(2),
+          paid_off: loan.status === 'paid_off',
+        };
+      });
+      const totalPrincipal = loansOut.reduce((a, l) => a.plus(l.principal_applied_usd), new Big(0));
+      const totalInterest = loansOut.reduce((a, l) => a.plus(l.interest_or_fee_applied_usd), new Big(0));
+      const remainingOwed = state.loans
+        .filter((l) => l.status === 'active')
+        .reduce((a, l) => a.plus(owedOf(l)), new Big(0));
+      const amountBs = hasBs ? new Big(body.amount_bs).toFixed(2) : bsOf(usd);
+      const payment = {
+        id: `pay-${Date.now()}`,
+        occurred_at: new Date().toISOString(),
+        amount_usd: usd.toFixed(2),
+        amount_bs: amountBs,
+        bank_code: body.payer_bank_code,
+        reference: String(body.reference),
+        loans: loansOut.map((l) => ({ loan_id: l.loan_id, installment_sequences: l.installments_touched })),
+      };
+      state.payments.unshift(payment);
+      return remember(200, {
+        id: payment.id,
+        amount_usd: payment.amount_usd,
+        amount_bs: amountBs,
+        usd_to_bs_rate: RATE,
+        provider_reference: String(body.reference),
+        bank_reference: `0012${String(body.reference).padStart(8, '0')}`,
+        confirmed_at: payment.occurred_at,
+        applied: {
+          principal_usd: totalPrincipal.toFixed(2),
+          interest_or_fee_usd: totalInterest.toFixed(2),
+          mora_usd: '0.00',
+        },
+        loans: loansOut,
+        remaining_outstanding_usd: remainingOwed.toFixed(2),
+        remaining_outstanding_bs: bsOf(remainingOwed),
+      });
+    }
+    case route.startsWith('GET /app/movements'): {
+      const q = new URLSearchParams(path.split('?')[1] ?? '');
+      const month = q.get('month');
+      if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+        return fieldProblem('month', 'invalid_month', 'Usa el formato AAAA-MM.', 'query');
+      const limit = Math.min(100, Math.max(1, Number(q.get('limit') ?? 20)));
+      return json(200, movementsFor(q.get('type'), month, limit, Number(q.get('offset') ?? 0)));
+    }
+    case route.startsWith('GET /app/installments'): {
+      const q = new URLSearchParams(path.split('?')[1] ?? '');
+      const t = today();
+      const [y, m] = t.split('-').map(Number);
+      const from = q.get('from') ?? new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+      const to = q.get('to') ?? new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10);
+      if (from > to) return fieldProblem('from', 'invalid_range', 'Debe ser anterior o igual a `to`.', 'query');
+      if (daysBetween(from, to) > 400)
+        return fieldProblem('to', 'range_too_large', 'El rango no puede superar 400 días.', 'query');
+      return json(200, calendar(from, to));
+    }
+    case route === 'GET /app/payout-accounts':
+      return json(200, accountList());
+    case route === 'POST /app/payout-accounts': {
+      const first = state.payoutAccounts.length === 0;
+      if (!first) {
+        if (!body.current_password)
+          return fieldProblem('current_password', 'current_password_required', 'Confirma tu contraseña actual.');
+        if (body.current_password !== state.password)
+          return fieldProblem('current_password', 'invalid_current_password', 'La contraseña actual no es correcta.');
+      }
+      if (state.payoutAccounts.length >= 3)
+        return problem(
+          422,
+          'Regla de negocio violada',
+          'Puedes tener hasta 3 cuentas de pago móvil.',
+          'business_rule_violation',
+          {
+            reason: 'payout_account_limit_reached',
+          },
+        );
+      const phone = normalizePhone(body.phone);
+      if (!phone) return fieldProblem('phone', 'invalid_phone', 'Ingresa un teléfono móvil venezolano válido.');
+      if (state.payoutAccounts.some((a) => a.bank_code === body.bank_code && normalizePhone(a.phone) === phone))
+        return problem(409, 'Conflicto', 'Ya tienes registrada esta cuenta.', 'conflict', {
+          reason: 'payout_account_duplicate',
+        });
+      const makePrimary = first || !!body.make_primary;
+      if (makePrimary) state.payoutAccounts.forEach((a) => (a.is_primary = false));
+      const acc = {
+        id: `acc-${Date.now()}-${state.payoutAccounts.length}`,
+        bank_code: body.bank_code,
+        bank_name: BANK_NAMES[body.bank_code] ?? body.bank_code,
+        phone,
+        national_id: body.national_id,
+        is_primary: makePrimary,
+        created_at: new Date().toISOString(),
+      };
+      state.payoutAccounts.push(acc);
+      return json(201, publicAccount(acc));
+    }
+    case /^POST \/app\/payout-accounts\/[^/]+\/(make-primary|remove)$/.test(route): {
+      const [, , , id, action] = path.split('/');
+      if (!body?.current_password)
+        return fieldProblem('current_password', 'current_password_required', 'Confirma tu contraseña actual.');
+      if (body.current_password !== state.password)
+        return fieldProblem('current_password', 'invalid_current_password', 'La contraseña actual no es correcta.');
+      const acc = state.payoutAccounts.find((a) => a.id === decodeURIComponent(id));
+      if (!acc)
+        return problem(404, 'Recurso no encontrado', 'La cuenta no existe.', 'not_found', {
+          reason: 'payout_account_not_found',
+        });
+      if (action === 'make-primary') {
+        state.payoutAccounts.forEach((a) => (a.is_primary = a.id === acc.id));
+      } else {
+        if (acc.is_primary)
+          return problem(409, 'Conflicto', 'Elige otra cuenta como principal antes de eliminar esta.', 'conflict', {
+            reason: 'cannot_remove_primary',
+          });
+        state.payoutAccounts = state.payoutAccounts.filter((a) => a.id !== acc.id);
+      }
+      return json(200, accountList());
+    }
+    case route === 'POST /app/data-change-requests': {
+      const field = body.field as DataChangeField;
+      const current = { full_name: state.fullName, phone: state.phone, email: state.email }[field];
+      let value = String(body.requested_value ?? '').trim();
+      if (field === 'phone') {
+        const n = normalizePhone(value);
+        if (!n) return fieldProblem('requested_value', 'invalid_value', 'Ingresa un teléfono móvil venezolano válido.');
+        value = n;
+      } else if (field === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) {
+        return fieldProblem('requested_value', 'invalid_value', 'Ingresa un correo válido.');
+      } else if (field === 'full_name' && value.length < 3) {
+        return fieldProblem('requested_value', 'invalid_value', 'Ingresa tu nombre completo.');
+      }
+      if (value === current)
+        return problem(
+          422,
+          'Regla de negocio violada',
+          'El valor pedido es igual al actual.',
+          'business_rule_violation',
+          {
+            reason: 'no_change',
+          },
+        );
+      if (state.dataChanges.some((r) => r.field === field && r.status === 'pending'))
+        return problem(409, 'Conflicto', 'Ya tienes una solicitud pendiente para este dato.', 'conflict', {
+          reason: 'change_request_pending',
+        });
+      const r: DataChangeRequest = {
+        id: `dcr-${state.dataChanges.length + 1}`,
+        employee_id: '00000000-0000-0000-0000-000000000001',
+        field,
+        requested_value: value,
+        employee_note: body.note ?? null,
+        status: 'pending',
+        resolution_note: null,
+        created_at: new Date().toISOString(),
+        resolved_at: null,
+      };
+      state.dataChanges.unshift(r);
+      return json(201, r);
+    }
+    case route.startsWith('GET /app/data-change-requests'):
+      return json(200, state.dataChanges);
+    case /^POST \/app\/data-change-requests\/[^/]+\/cancel$/.test(route): {
+      const r = state.dataChanges.find((x) => x.id === decodeURIComponent(path.split('/')[3]));
+      if (!r)
+        return problem(404, 'Recurso no encontrado', 'La solicitud no existe.', 'not_found', {
+          reason: 'data_change_not_found',
+        });
+      if (r.status !== 'pending')
+        return problem(409, 'Conflicto', 'Esa solicitud ya fue resuelta.', 'conflict', {
+          reason: 'request_not_pending',
+        });
+      r.status = 'cancelled';
+      r.resolved_at = new Date().toISOString();
+      return json(200, r);
     }
     case route === 'POST /app/extra-credit-requests': {
       resolveExtraCredits();

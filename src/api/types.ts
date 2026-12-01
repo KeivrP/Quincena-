@@ -42,8 +42,12 @@ export interface PaymentDestination {
 export interface Profile {
   full_name: string;
   national_id: string;
+  /** Teléfono del trabajador (`584141234567`). Se cambia con «Pedir un cambio» (guía Rial §8). */
+  phone?: string;
   email: string | null;
   company_legal_name: string;
+  /** `display_name` de la marca de la empresa: «Exclusivo {empresa}». */
+  company_short_name?: string | null;
   employment_status: string;
   payment_frequency: 'weekly' | 'biweekly' | 'monthly';
   salary_per_period_usd: Money;
@@ -60,6 +64,10 @@ export interface Profile {
   payment_destination: PaymentDestination | null;
   /** Producto asignado al trabajador; `null` = no puede cotizar ni pedir crédito (guía §5.2). */
   credit_product?: CreditProduct | null;
+  /** Marca de la empresa (colores y logo de la tarjeta). `null` o campos `null` = marca Rial ½. */
+  branding?: Branding | null;
+  /** Datos con una solicitud de cambio pendiente ante RRHH. */
+  pending_change_requests?: DataChangeField[];
 }
 
 /** `GET /app/credit-products` (0 o 1 elemento) y `credit_product` del perfil (guía §7.1). */
@@ -302,10 +310,265 @@ export interface ExtraCreditRequest {
   updated_at: string;
 }
 
+/**
+ * Abono a UN crédito (`POST /app/loans/{id}/payments`). Se manda EXACTAMENTE uno de `amount_usd` o
+ * `amount_bs` (422 `amount_required` / `amount_ambiguous`); con `amount_bs` el USD sale a la tasa del
+ * día del pago (guía Rial §3.4).
+ */
 export interface DirectPaymentRequest {
-  amount_usd: Money;
+  amount_usd?: Money;
+  amount_bs?: Money;
   reference: string;
   payment_date: string;
   payer_bank_code: string;
   payer_account: string;
+}
+
+// ---------- «Vive la experiencia Rial» (guía del 30/11/2026, OpenAPI de dev) ----------
+
+/** Degradado de la tarjeta: lineal de 3 paradas; el reverso usa `mid` → `end`. */
+export interface BrandingGradient {
+  start: string | null;
+  mid: string | null;
+  end: string | null;
+}
+
+export interface BrandingColors {
+  primary: string | null;
+  secondary: string | null;
+  card_gradient: BrandingGradient;
+  card_glow: string | null;
+}
+
+/** `GET /app/branding` (y `branding` del perfil). Un `null` = el valor por defecto de Rial ½. */
+export interface Branding {
+  tenant_id: string;
+  /** Nombre corto o, si no hay, la razón social: el que se pinta en «Exclusivo {empresa}». */
+  display_name: string;
+  short_name: string | null;
+  legal_name: string;
+  /** URLs firmadas: vencen en 24 h. Se cachean los BYTES por `version`. */
+  logo_url: string | null;
+  mark_url: string | null;
+  colors: BrandingColors;
+  /** 0 = la empresa nunca configuró su marca. */
+  version: number;
+  updated_at: string | null;
+}
+
+export type PromotionPlacement = 'onboarding' | 'home';
+export type PromotionCtaAction = 'none' | 'open_url' | 'request_loan';
+
+/** `GET /app/promotions?placement=`: activas, en su ventana de fechas, máximo 10. */
+export interface Promotion {
+  id: string;
+  placement: PromotionPlacement;
+  tag: string | null;
+  tag_color: string | null;
+  headline: string | null;
+  /** Ya trae `{empresa}` reemplazado por el `display_name`. */
+  title: string;
+  subtitle: string | null;
+  cta_label: string | null;
+  cta_action: PromotionCtaAction;
+  /** Siempre `https://` cuando `cta_action` es `open_url`. */
+  cta_url: string | null;
+  image_url: string | null;
+  /** Punto focal, como un `object-position` ("70% 60%"). */
+  image_focus: string | null;
+  exclusive_for_company: boolean;
+  ends_at: string | null;
+}
+
+export type PaymentOptionKind = 'next_due' | 'through_month' | 'total';
+
+export interface PaymentOption {
+  kind: PaymentOptionKind;
+  amount_usd: Money;
+  /** Ya a la tasa de hoy y redondeado hacia arriba: es lo que hay que transferir. */
+  amount_bs: Money;
+  installments_count: number;
+  loans_count: number;
+  due_date?: string | null;
+}
+
+/** A quién hacer el pago móvil. Nunca trae el id interno del comercio del banco. */
+export interface ReceivingAccount {
+  bank_code: string;
+  bank_name: string;
+  holder_name: string | null;
+  holder_tax_id: string | null;
+  pago_movil_phone: string | null;
+  account_number: string | null;
+  /** `platform`: cuenta de la plataforma; `company`: de la empresa (solo si la plataforma no tiene). */
+  source: 'platform' | 'company';
+}
+
+/** `GET /app/payment-options?month=AAAA-MM`. `options` vacío = no debe nada. */
+export interface PaymentOptions {
+  usd_to_bs_rate: Money;
+  fx_rate_date: string;
+  options: PaymentOption[];
+  receiving_account: ReceivingAccount | null;
+}
+
+/** `POST /app/payments`: un pago móvil que se reparte entre todos los créditos activos. */
+export interface EmployeePaymentRequest {
+  amount_usd?: Money;
+  amount_bs?: Money;
+  reference: string;
+  payment_date: string;
+  payer_bank_code: string;
+  payer_account: string;
+}
+
+export interface EmployeePaymentLoan {
+  loan_id: string;
+  principal_applied_usd: Money;
+  interest_or_fee_applied_usd: Money;
+  mora_applied_usd: Money;
+  /** `sequence_number` de las cuotas que recibieron dinero. */
+  installments_touched: number[];
+  outstanding_usd: Money;
+  paid_off: boolean;
+}
+
+/** Un comprobante por operación bancaria, aunque cubra varios créditos. */
+export interface EmployeePayment {
+  id: string;
+  amount_usd: Money;
+  amount_bs: Money;
+  usd_to_bs_rate: Money;
+  provider_reference: string;
+  bank_reference: string | null;
+  confirmed_at: string;
+  applied: PaymentApplied;
+  loans: EmployeePaymentLoan[];
+  remaining_outstanding_usd: Money;
+  remaining_outstanding_bs: Money;
+}
+
+export type MovementKind = 'disbursement' | 'direct_payment' | 'payroll_deduction';
+export type MovementStatus = 'received' | 'in_review' | 'validated' | 'applied';
+
+export interface MovementLoanRef {
+  loan_id: string;
+  principal_usd: Money;
+  disbursed_on: string | null;
+  installments_count: number;
+  installment_sequences: number[];
+}
+
+export interface Movement {
+  id: string;
+  kind: MovementKind;
+  direction: 'in' | 'out';
+  occurred_at: string;
+  occurred_on: string;
+  amount_usd: Money;
+  /** Lo transferido si se conoce; si no, el USD a la tasa de ese día; o `null` sin tasa. */
+  amount_bs: Money | null;
+  status: MovementStatus;
+  bank_code: string | null;
+  bank_name: string | null;
+  reference: string | null;
+  loans: MovementLoanRef[];
+}
+
+export interface MovementsSummary {
+  received_usd: Money;
+  received_bs: Money;
+  paid_usd: Money;
+  paid_bs: Money;
+}
+
+/** `GET /app/movements`: `summary` es del mes pedido (sin `month`, del mes actual). */
+export interface Movements {
+  month: string;
+  summary: MovementsSummary;
+  items: Movement[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** `/app/payout-accounts`: hasta 3 cuentas de pago móvil, una principal. */
+export interface PayoutAccountItem {
+  id: string;
+  bank_code: string;
+  bank_name: string;
+  phone: string;
+  is_primary: boolean;
+  created_at: string;
+}
+
+export interface PayoutAccountCreate {
+  bank_code: string;
+  phone: string;
+  national_id: string;
+  /** No la pide la PRIMERA cuenta; cualquier otra operación sí. */
+  current_password?: string;
+  make_primary?: boolean;
+}
+
+export type DataChangeField = 'full_name' | 'phone' | 'email';
+export type DataChangeStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface DataChangeRequest {
+  id: string;
+  employee_id: string;
+  field: DataChangeField;
+  /** Normalizado por el backend (el teléfono queda `584145556677`). */
+  requested_value: string;
+  employee_note: string | null;
+  status: DataChangeStatus;
+  /** Motivo del rechazo. */
+  resolution_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export type CalendarInstallmentStatus = 'paid' | 'overdue' | 'scheduled';
+
+export interface CalendarInstallment {
+  installment_id: string;
+  loan_id: string;
+  loan_principal_usd: Money;
+  loan_disbursed_on: string | null;
+  sequence_number: number;
+  installments_count: number;
+  is_last: boolean;
+  due_date: string;
+  /** Negativo si está vencida (`-3` = venció hace 3 días). */
+  days_until_due: number;
+  total_amount_usd: Money;
+  total_amount_bs: Money;
+  /** Incluye la mora pendiente. */
+  outstanding_usd: Money;
+  outstanding_bs: Money;
+  mora_usd: Money;
+  paid_usd: Money;
+  status: CalendarInstallmentStatus;
+  paid_at: string | null;
+  /** Avance de TODO el crédito, 0 a 100 con 3 decimales. */
+  loan_paid_percent: string;
+}
+
+export interface CalendarMonth {
+  /** `AAAA-MM` */
+  month: string;
+  total_due_usd: Money;
+  total_due_bs: Money;
+  pending_count: number;
+  paid_count: number;
+  by_loan: { loan_id: string; outstanding_usd: Money; outstanding_bs: Money }[];
+}
+
+/** `GET /app/installments?from=&to=`: los `*_bs` a la tasa de hoy, redondeados hacia arriba. */
+export interface InstallmentsCalendar {
+  today: string;
+  usd_to_bs_rate: Money;
+  fx_rate_date: string;
+  items: CalendarInstallment[];
+  months: CalendarMonth[];
 }

@@ -141,6 +141,30 @@ const REASON_MESSAGES: Record<string, string> = {
     'No se pudo validar el pago con el banco en este momento. Inténtalo en unos minutos: tu pago no se perdió.',
   // Extra-crédito (§8)
   extra_credit_request_pending: 'Ya tienes una solicitud de extra-crédito pendiente.',
+  // «Vive la experiencia Rial» (guía del 30/11/2026)
+  // Pagar (§3)
+  amount_required: 'Indica el monto que pagaste.',
+  amount_ambiguous: 'Indica el monto en bolívares o en dólares, no ambos.',
+  payment_not_validated:
+    'El banco no pudo validar este pago con los datos reportados. Revisa la referencia, el monto y la fecha.',
+  amount_exceeds_debt: 'El monto supera lo que debes.',
+  employee_has_no_active_loans: 'No tienes créditos con saldo pendiente.',
+  invalid_month: 'Usa el formato AAAA-MM.',
+  // Cuentas de cobro (§5)
+  payout_account_limit_reached: 'Puedes tener hasta 3 cuentas de pago móvil.',
+  payout_account_duplicate: 'Ya tienes registrada esta cuenta.',
+  cannot_remove_primary: 'Elige otra cuenta como principal antes de eliminar esta.',
+  payout_account_not_found: 'Esa cuenta ya no existe. Actualiza la lista.',
+  current_password_required: 'Confirma tu contraseña actual.',
+  // Pedir un cambio (§6)
+  no_change: 'El valor pedido es igual al actual.',
+  change_request_pending: 'Ya tienes una solicitud pendiente para este dato.',
+  request_not_pending: 'Esa solicitud ya fue resuelta.',
+  data_change_not_found: 'Esa solicitud ya no existe.',
+  data_change_limited: 'Hiciste muchas solicitudes de cambio (hasta 5 cada 24 horas).',
+  // Calendario de cuotas (§7)
+  invalid_range: 'La fecha inicial debe ser anterior o igual a la final.',
+  range_too_large: 'El rango no puede superar 400 días.',
   // Red
   timeout: 'No recibimos respuesta a tiempo. Puedes reintentar sin riesgo de duplicar la operación.',
   network: 'Revisa tu conexión a internet e inténtalo de nuevo.',
