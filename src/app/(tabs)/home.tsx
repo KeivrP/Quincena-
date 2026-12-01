@@ -1,26 +1,23 @@
-import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { appApi } from '../../api/endpoints';
 import { messageFor } from '../../api/errors';
-import type { ExtraCreditRequest, Loan } from '../../api/types';
+import type { ExtraCreditRequest, InstallmentsCalendar, Loan, Promotion } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
-import { CreditCard } from '../../components/CreditCard';
 import { ExtraCreditCard } from '../../components/ExtraCreditCard';
-import { Banner, Card, EmptyState, ProgressBar, T } from '../../components/ui';
-import { formatUsd, ratio } from '../../lib/money';
-import { colors, radius, shadow, space } from '../../theme';
+import { BrandCard, ProgressBar } from '../../components/rial';
+import { HomeCreditRow, NextPaymentRow, PromoCarousel } from '../../components/rial/linea/HomeParts';
+import { creditView, nextPayment, shortDate, toBs, type CreditView } from '../../components/rial/linea/model';
+import { PillButton, SectionHead } from '../../components/rial/linea/parts';
+import { Banner } from '../../components/ui';
+import { cachedBranding, syncBranding, type CachedBranding } from '../../lib/branding';
+import { formatBs, formatUsd, ratio, toBig } from '../../lib/money';
+import { authenticateWithDevice, canUseDeviceLock } from '../../security/device';
+import { fonts, palette } from '../../theme';
 
-const ACTIONS = [
-  { icon: 'flash', label: 'Solicitar', to: '/request' },
-  { icon: 'calculator', label: 'Simular', to: '/request?simulate=1' },
-  { icon: 'arrow-up-circle', label: 'Reportar pago', to: '/report-payment' },
-  { icon: 'list', label: 'Créditos', to: '/credits' },
-] as const;
-
+const RIAL_R = require('../../../assets/rial/rial-r-negro.png');
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** La solicitud a destacar en el inicio: la que está en revisión, o una resuelta hace menos de 7 días. */
@@ -32,23 +29,40 @@ function recentExtraCredit(list: ExtraCreditRequest[]): ExtraCreditRequest | nul
   return null;
 }
 
+/**
+ * Inicio (prototipo «Vive la experiencia Rial», `INFO.home`): la tarjeta con la marca de la empresa,
+ * cuyo saldo se ve solo con huella; «Usar mi línea»; el próximo pago con «Pagar»; los créditos con su
+ * avance y «Para ti». Todo en bolívares, con el dólar como referencia.
+ */
 export default function Home() {
   const { profile, refreshProfile } = useAuth();
-  const [loans, setLoans] = useState<Loan[]>([]);
+  const [credits, setCredits] = useState<CreditView[]>([]);
+  const [cal, setCal] = useState<InstallmentsCalendar | null>(null);
+  const [promos, setPromos] = useState<Promotion[]>([]);
   const [extra, setExtra] = useState<ExtraCreditRequest | null>(null);
+  const [brand, setBrand] = useState<CachedBranding | null>(() => cachedBranding());
+  const [revealed, setRevealed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setError(null);
-      const [, loanList, extraList] = await Promise.all([
+      const [, loans, calendar, promoList, extraList] = await Promise.all([
         refreshProfile(),
         appApi.loans(),
-        // Secundario: si falla, el inicio se muestra igual, sin la tarjeta.
+        // Secundarios: si fallan (p. ej. sin tasa del día), el inicio se muestra igual.
+        appApi.installments().catch(() => null),
+        appApi.promotions('home').catch(() => [] as Promotion[]),
         appApi.extraCreditRequests().catch(() => [] as ExtraCreditRequest[]),
       ]);
-      setLoans(loanList);
+      const open = loans.filter(
+        (l: Loan) => l.status === 'active' || l.status === 'disbursing' || l.status === 'disbursement_failed',
+      );
+      const details = await Promise.all(open.slice(0, 3).map((l) => appApi.loan(l.id)));
+      setCredits(details.map(creditView));
+      setCal(calendar);
+      setPromos(promoList);
       setExtra(recentExtraCredit(extraList));
     } catch (e) {
       setError(messageFor(e));
@@ -57,27 +71,75 @@ export default function Home() {
 
   useFocusEffect(
     useCallback(() => {
-      load();
+      void load();
+      // Al volver a la pantalla el saldo se oculta otra vez: se ve solo tras la huella.
+      return () => setRevealed(false);
     }, [load]),
   );
 
+  // La marca de la empresa: se bajan logo e isotipo solo si cambió la versión.
+  useEffect(() => {
+    if (profile === null) return;
+    let cancelled = false;
+    syncBranding(profile.branding)
+      .then((b) => !cancelled && setBrand(b))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [profile]);
+
+  const toggleEye = async () => {
+    if (revealed) return setRevealed(false);
+    // El saldo se ve solo con la huella (o el PIN del teléfono, si no hay huella).
+    if (await canUseDeviceLock()) {
+      if (!(await authenticateWithDevice('Confirma con tu huella para ver tu saldo'))) return;
+    }
+    setRevealed(true);
+  };
+
+  const rate = cal?.usd_to_bs_rate ?? null;
   const firstName = profile?.full_name?.split(' ')[0] ?? '';
-  const usedPct = ratio(profile?.credit_used_usd, profile?.credit_limit_usd);
-  const active = loans.filter((l) => l.status === 'active');
-  // "En revisión": el banco no confirmó el desembolso; consume cupo pero NO es deuda exigible (§9.1).
-  const inReview = loans.filter((l) => l.status === 'disbursement_failed' || l.status === 'disbursing');
-  const pay = profile?.payment_destination;
+  const company = profile?.company_short_name ?? profile?.branding?.display_name ?? profile?.company_legal_name ?? '';
+  const availBs = toBs(profile?.credit_available_usd, rate);
+  const usedBs = toBs(profile?.credit_used_usd, rate);
+  const limitBs = toBs(profile?.credit_limit_usd, rate);
+  const next = nextPayment(cal);
+  const inReview = credits.some((c) => c.inReview);
   const noProduct = profile ? profile.credit_product === null : false;
-  const actions = ACTIONS.filter((a) => a.to !== '/report-payment' || !!pay);
+  const bs = (usd: string | undefined, b: string | null) => (b ? formatBs(b) : formatUsd(usd));
+
+  const back = (
+    <View style={{ flex: 1, gap: 6 }}>
+      <Text style={styles.onCardCaption}>Disponible para pedir</Text>
+      <Text style={styles.onCardAmount} numberOfLines={1} adjustsFontSizeToFit>
+        {bs(profile?.credit_available_usd, availBs)}
+      </Text>
+      {availBs ? (
+        <Text style={styles.onCardCaption}>≈ {formatUsd(profile?.credit_available_usd)} · tasa BCV de hoy</Text>
+      ) : null}
+      <ProgressBar onCard percent={ratio(profile?.credit_used_usd, profile?.credit_limit_usd)} />
+      <View style={styles.onCardSplit}>
+        <Text style={styles.onCardCaption}>Usado {bs(profile?.credit_used_usd, usedBs)}</Text>
+        <Text style={styles.onCardCaption}>Límite {bs(profile?.credit_limit_usd, limitBs)}</Text>
+      </View>
+      {next ? (
+        <View style={styles.onCardNext}>
+          <Text style={styles.onCardNextLabel}>Próximo pago · {shortDate(next.date)}</Text>
+          <Text style={styles.onCardNextValue}>{formatBs(next.bs)}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: palette.fondo }}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: 120 }}
+        contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            tintColor={colors.primary}
+            tintColor={palette.azul}
             onRefresh={async () => {
               setRefreshing(true);
               await load();
@@ -86,184 +148,129 @@ export default function Home() {
           />
         }
       >
-        <SafeAreaView edges={['top']} style={styles.header}>
-          <View style={styles.headerRow}>
-            <View style={styles.avatar}>
-              <T variant="h3" color={colors.primary}>
-                {firstName.charAt(0) || '·'}
-              </T>
-            </View>
-            <View style={{ flex: 1, marginLeft: space.sm }}>
-              <T variant="caption" color={colors.onPrimaryMuted}>
-                {profile?.company_legal_name ?? 'Bienvenido'}
-              </T>
-              <T variant="h3" color={colors.white}>
-                Hola, {firstName}
-              </T>
-            </View>
-            <Ionicons name="notifications-outline" size={22} color={colors.white} />
-          </View>
-        </SafeAreaView>
-        <View style={{ paddingHorizontal: space.md }}>
-          <LinearGradient
-            colors={[colors.navySoft, colors.navy]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.balance}
+        <View style={styles.top}>
+          <Image source={RIAL_R} style={styles.logo} resizeMode="contain" accessibilityLabel="Rial ½" />
+          <Pressable
+            onPress={() => router.push('/profile')}
+            accessibilityRole="button"
+            accessibilityLabel="Perfil"
+            style={styles.avatar}
           >
-            <View style={styles.balanceGlow} />
-            <T variant="label" color="rgba(255,255,255,0.7)">
-              Cupo disponible
-            </T>
-            <T variant="amount" color={colors.white} style={{ marginTop: 2 }}>
-              {formatUsd(profile?.credit_available_usd)}
-            </T>
-            <View style={{ marginTop: space.md }}>
-              <ProgressBar value={usedPct} color={colors.accent} track="rgba(255,255,255,0.15)" />
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: space.sm }}>
-              <T variant="caption" color="rgba(255,255,255,0.7)">
-                Usado {formatUsd(profile?.credit_used_usd)}
-              </T>
-              <T variant="caption" color="rgba(255,255,255,0.7)">
-                Límite {formatUsd(profile?.credit_limit_usd)}
-              </T>
-            </View>
-          </LinearGradient>
-
-          {error ? (
-            <View style={{ marginTop: space.md }}>
-              <Banner tone="error" message={error} />
-            </View>
-          ) : null}
-
-          <View style={styles.actions}>
-            {actions.map((a) => (
-              <Pressable key={a.label} style={styles.action} onPress={() => router.push(a.to)}>
-                <View style={styles.actionIcon}>
-                  <Ionicons name={a.icon} size={22} color={colors.primary} />
-                </View>
-                <T variant="caption" style={{ marginTop: 6, textAlign: 'center' }}>
-                  {a.label}
-                </T>
-              </Pressable>
-            ))}
-          </View>
-
-          {/* Avisos derivados del estado: no hay notificaciones push (guía §12). */}
-          {inReview.length ? (
-            <View style={{ marginTop: space.md }}>
-              <Banner
-                tone="warning"
-                title="Crédito en revisión"
-                message="El banco no confirmó a tiempo uno de tus desembolsos. Un administrador lo está revisando; mientras tanto no podrás pedir otro crédito."
-              />
-            </View>
-          ) : null}
-          {noProduct ? (
-            <View style={{ marginTop: space.md }}>
-              <Banner
-                tone="info"
-                message="Todavía no tienes un producto de crédito asignado. Contacta a RRHH de tu empresa."
-              />
-            </View>
-          ) : null}
-
-          {extra ? (
-            <>
-              <View style={styles.sectionHead}>
-                <T variant="h3">Extra-crédito</T>
-                <T variant="label" color={colors.primary} onPress={() => router.push('/extra-credit')}>
-                  Ver todos
-                </T>
-              </View>
-              <ExtraCreditCard request={extra} />
-            </>
-          ) : null}
-
-          <View style={styles.sectionHead}>
-            <T variant="h3">Créditos activos</T>
-            {active.length ? (
-              <T variant="label" color={colors.primary} onPress={() => router.push('/credits')}>
-                Ver todos
-              </T>
-            ) : null}
-          </View>
-          {active.length || inReview.length ? (
-            [...inReview, ...active].slice(0, 3).map((c) => <CreditCard key={c.id} credit={c} />)
-          ) : (
-            <Card>
-              <EmptyState
-                icon="sparkles"
-                title="Sin créditos activos"
-                message="Toca el botón + para pedir tu primer crédito."
-              />
-            </Card>
-          )}
-
-          {pay ? (
-            <Card style={{ marginTop: space.sm }}>
-              <T variant="h3" style={{ marginBottom: space.xs }}>
-                ¿Cómo pago mis cuotas?
-              </T>
-              <T color={colors.textMuted} style={{ marginBottom: space.sm }}>
-                Haz un pago móvil a la cuenta de tu empresa y repórtalo aquí:
-              </T>
-              <T variant="label">
-                {pay.bank_code} · {pay.phone}
-              </T>
-            </Card>
-          ) : null}
+            <Text style={styles.avatarText}>{firstName.charAt(0) || 'R'}</Text>
+          </Pressable>
         </View>
+        <Text style={styles.hello}>Hola, {firstName}</Text>
+
+        <BrandCard
+          branding={profile?.branding}
+          companyName={company}
+          holderName={profile?.full_name ?? ''}
+          logoUri={brand?.logoUri}
+          markUri={brand?.markUri}
+          revealed={revealed}
+          onEyePress={() => void toggleEye()}
+          back={back}
+        />
+        <Text style={styles.eyeHint}>
+          {revealed
+            ? 'Toca el ojo para ocultar tu saldo'
+            : 'Toca el ojo y confirma con tu huella para ver tu saldo'}
+        </Text>
+
+        {error ? <Banner tone="error" message={error} /> : null}
+        {inReview ? (
+          <Banner
+            tone="warning"
+            title="Crédito en revisión"
+            message="El banco no confirmó a tiempo uno de tus desembolsos. Lo estamos revisando; mientras tanto no podrás pedir otro crédito."
+          />
+        ) : null}
+        {noProduct ? (
+          <Banner tone="info" message="Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa." />
+        ) : null}
+
+        <PillButton title="Usar mi línea" onPress={() => router.push('/request')} disabled={noProduct} />
+
+        {next ? (
+          <NextPaymentRow
+            next={next}
+            onPay={() => router.push({ pathname: '/pay', params: { kind: 'next_due' } })}
+          />
+        ) : null}
+
+        {extra ? (
+          <>
+            <SectionHead title="Extra-crédito" action="Ver todos" onAction={() => router.push('/extra-credit')} />
+            <ExtraCreditCard request={extra} />
+          </>
+        ) : null}
+
+        <SectionHead
+          title="Tus créditos"
+          action={credits.length ? 'Ver todos' : undefined}
+          onAction={() => router.push('/credits')}
+        />
+        {credits.length ? (
+          credits.map((c) => <HomeCreditRow key={c.id} c={c} rate={rate} />)
+        ) : (
+          <View style={styles.empty}>
+            <Text style={styles.emptyText}>
+              Todavía no tienes créditos.{' '}
+              {toBig(profile?.credit_available_usd).gt(0) && !noProduct
+                ? `Puedes pedir hasta ${bs(profile?.credit_available_usd, availBs)} cuando lo necesites.`
+                : ''}
+            </Text>
+          </View>
+        )}
+
+        {promos.length ? (
+          <>
+            <Text style={styles.forYou}>Para ti</Text>
+            <PromoCarousel promos={promos} company={company} />
+          </>
+        ) : null}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: space.md,
-    paddingBottom: 70,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-  },
-  headerRow: { flexDirection: 'row', alignItems: 'center', paddingTop: space.sm },
+  content: { gap: 14, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 32 },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4, paddingHorizontal: 2 },
+  logo: { height: 26, width: 68 },
   avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: colors.white,
+    width: 40,
+    height: 40,
+    borderRadius: 99,
+    backgroundColor: palette.blanco,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  balance: { borderRadius: radius.xl, padding: space.lg, marginTop: -56, overflow: 'hidden', ...shadow },
-  balanceGlow: {
-    position: 'absolute',
-    width: 180,
-    height: 180,
-    borderRadius: 90,
-    backgroundColor: colors.accent,
-    opacity: 0.25,
-    right: -60,
-    top: -70,
+  avatarText: { fontFamily: fonts.extrabold, fontSize: 15, color: palette.azul },
+  hello: { paddingHorizontal: 2, fontFamily: fonts.extrabold, fontSize: 20, letterSpacing: -0.4, color: palette.tinta },
+  eyeHint: { marginTop: -4, textAlign: 'center', fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
+  onCardCaption: { fontFamily: fonts.regular, fontSize: 12, color: palette.sobreTarjeta },
+  onCardAmount: {
+    fontFamily: fonts.extrabold,
+    fontSize: 24,
+    lineHeight: 26,
+    letterSpacing: -0.72,
+    color: palette.blanco,
+    fontVariant: ['tabular-nums'],
   },
-  actions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.lg },
-  action: { width: '23%', alignItems: 'center' },
-  actionIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow,
-  },
-  sectionHead: {
+  onCardSplit: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  onCardNext: {
+    marginTop: 'auto',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: space.lg,
-    marginBottom: space.md,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.16)',
   },
+  onCardNextLabel: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.sobreTarjeta },
+  onCardNextValue: { fontFamily: fonts.bold, fontSize: 12.5, color: palette.blanco, fontVariant: ['tabular-nums'] },
+  empty: { padding: 16, borderRadius: 20, backgroundColor: palette.blanco },
+  emptyText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.texto },
+  forYou: { paddingTop: 6, paddingHorizontal: 2, fontFamily: fonts.extrabold, fontSize: 15, color: palette.tinta },
 });

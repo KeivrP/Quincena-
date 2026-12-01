@@ -1,49 +1,66 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, router } from 'expo-router';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { nextOnboardingStep, useAuth } from '../../auth/AuthProvider';
-import { colors } from '../../theme';
+import { fonts, palette } from '../../theme';
 
-const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
-  home: ['home', 'home-outline'],
-  credits: ['wallet', 'wallet-outline'],
-  payments: ['receipt', 'receipt-outline'],
-  profile: ['person', 'person-outline'],
+type IconName = keyof typeof Ionicons.glyphMap;
+
+/** Pestañas visibles en la barra. `pay` existe como ruta (se llega desde «Pagar»), sin casilla propia. */
+const ITEMS: Record<string, { label: string; on: IconName; off: IconName }> = {
+  home: { label: 'Inicio', on: 'home', off: 'home-outline' },
+  credits: { label: 'Mi línea', on: 'reader', off: 'reader-outline' },
+  schedule: { label: 'Tus pagos', on: 'calendar', off: 'calendar-outline' },
+  profile: { label: 'Perfil', on: 'person-circle', off: 'person-circle-outline' },
 };
 
-// Barra inferior naranja con botón central "+" como en el Figma.
+/**
+ * Barra inferior del prototipo: blanca, 72 de alto, línea superior `#e6e9f0`, cuatro pestañas y en el
+ * centro el botón «+» (Usar mi línea), azul, 60 de diámetro, con borde del color de fondo.
+ */
 function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const items = state.routes.map((route, index) => {
-    const focused = state.index === index;
-    const [on, off] = ICONS[route.name] ?? ['ellipse', 'ellipse-outline'];
-    return (
-      <Pressable
-        key={route.key}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: focused }}
-        style={styles.item}
-        onPress={() => {
-          const ev = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-          if (!focused && !ev.defaultPrevented) navigateToTab(route.key);
-        }}
-      >
-        <Ionicons name={focused ? on : off} size={24} color={focused ? colors.white : 'rgba(255,255,255,0.7)'} />
-        {focused ? <View style={styles.dot} /> : null}
-      </Pressable>
-    );
-  });
+  const tabs = state.routes
+    .map((route, index) => ({ route, index }))
+    .filter(({ route }) => route.name in ITEMS)
+    .map(({ route, index }) => {
+      const focused = state.index === index;
+      const item = ITEMS[route.name];
+      const color = focused ? palette.azul : palette.apagado;
+      return (
+        <Pressable
+          key={route.key}
+          accessibilityRole="tab"
+          accessibilityLabel={item.label}
+          accessibilityState={{ selected: focused }}
+          style={styles.item}
+          onPress={() => {
+            const ev = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (!focused && !ev.defaultPrevented) navigateToTab(route.key);
+          }}
+        >
+          <Ionicons name={focused ? item.on : item.off} size={20} color={color} />
+          <Text style={[styles.label, { color }]}>{item.label}</Text>
+        </Pressable>
+      );
+    });
+
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-      {items.slice(0, 2)}
-      <View style={styles.item}>
-        <Pressable accessibilityLabel="Solicitar crédito" style={styles.fab} onPress={() => router.push('/request')}>
-          <Ionicons name="add" size={30} color={colors.white} />
+    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 6) }]}>
+      {tabs.slice(0, 2)}
+      <View style={styles.center}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Usar mi línea"
+          style={({ pressed }) => [styles.fab, pressed && { opacity: 0.9 }]}
+          onPress={() => router.push('/request')}
+        >
+          <Ionicons name="add" size={30} color={palette.blanco} />
         </Pressable>
       </View>
-      {items.slice(2)}
+      {tabs.slice(2)}
     </View>
   );
 }
@@ -57,8 +74,9 @@ export default function TabsLayout() {
   return (
     <Tabs screenOptions={{ headerShown: false }} tabBar={(p) => <TabBar {...p} />}>
       <Tabs.Screen name="home" options={{ title: 'Inicio' }} />
-      <Tabs.Screen name="credits" options={{ title: 'Créditos' }} />
-      <Tabs.Screen name="payments" options={{ title: 'Abonos' }} />
+      <Tabs.Screen name="credits" options={{ title: 'Mi línea' }} />
+      <Tabs.Screen name="pay" options={{ title: 'Pagar' }} />
+      <Tabs.Screen name="schedule" options={{ title: 'Tus pagos' }} />
       <Tabs.Screen name="profile" options={{ title: 'Perfil' }} />
     </Tabs>
   );
@@ -67,22 +85,30 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
-    backgroundColor: colors.primary,
-    paddingTop: 12,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: palette.blanco,
+    borderTopWidth: 1,
+    borderTopColor: '#E6E9F0',
+    minHeight: 72,
+    alignItems: 'center',
+    paddingTop: 8,
   },
-  item: { flex: 1, alignItems: 'center', justifyContent: 'center', height: 40 },
-  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.white, marginTop: 4 },
+  item: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, minHeight: 48 },
+  label: { fontFamily: fonts.bold, fontSize: 12 },
+  center: { width: 72, alignItems: 'center' },
   fab: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: colors.accent,
-    borderWidth: 4,
-    borderColor: colors.bg,
+    marginTop: -30,
+    width: 60,
+    height: 60,
+    borderRadius: 99,
+    borderWidth: 5,
+    borderColor: palette.fondo,
+    backgroundColor: palette.azul,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: -38,
+    shadowColor: palette.azul,
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
 });

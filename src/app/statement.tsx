@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Modal, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, fieldMessage, messageFor } from '../api/errors';
 import { appApi } from '../api/endpoints';
 import { PdfViewer } from '../components/PdfViewer';
 import { ReceiptActions } from '../components/ReceiptActions';
-import { Banner, Button, Card, Field, OrangeHeader, Screen, T } from '../components/ui';
+import { BackButton, RialMark } from '../components/rial/linea/parts';
+import { Banner, Button, Card, Field, Screen, T } from '../components/ui';
 import { bytesToPdf, ReceiptError } from '../lib/receipts';
 import { formatCivilDate, todayInCaracas } from '../lib/validators';
-import { colors, radius, space } from '../theme';
+import { colors, fonts, palette, radius, space } from '../theme';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -92,7 +93,18 @@ export default function Statement() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Estado de cuenta" subtitle="Tus créditos, pagos y saldos en PDF" />
+      <SafeAreaView edges={['top']} style={{ paddingHorizontal: 16, paddingTop: 6, gap: 8 }}>
+        <RialMark />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <BackButton />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.tinta }}>Estado de cuenta</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto }}>
+              Tus créditos, pagos y saldos en PDF
+            </Text>
+          </View>
+        </View>
+      </SafeAreaView>
       <Screen edges={['bottom']}>
         {error ? (
           <View style={{ marginBottom: space.md }}>

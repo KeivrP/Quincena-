@@ -1,19 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, messageFor } from '../api/errors';
 import { appApi } from '../api/endpoints';
 import type { LoanQuote } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
-import { ChargeBreakdown } from '../components/ChargeBreakdown';
-import { Illustration } from '../components/Illustration';
-import { Banner, Button, Card, OrangeHeader, Row, Screen, T, webNoOutline } from '../components/ui';
-import { formatBs, formatUsd, isValidAmount, normalizeAmountInput, toBig } from '../lib/money';
-import { installmentBreakdown, scheduleShape, shapeHint } from '../lib/schedule';
-import { confirmSensitiveAction } from '../security/device';
+import { Chips, confirmHaptic } from '../components/rial';
+import { AmountSlider } from '../components/rial/linea/AmountSlider';
+import { shortDate, toBs } from '../components/rial/linea/model';
+import { BackButton, PillButton, RialMark, SummaryRow } from '../components/rial/linea/parts';
+import { Banner } from '../components/ui';
+import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
+import { scheduleShape, shapeHint } from '../lib/schedule';
 import { formatCivilDate } from '../lib/validators';
-import { colors, fonts, radius, space } from '../theme';
+import { confirmSensitiveAction } from '../security/device';
+import { fonts, palette } from '../theme';
 
 // Reasones de negocio que mandan a otra pantalla en vez de mostrarse como error genérico.
 const ONBOARDING_REASONS: Record<string, string> = {
@@ -21,50 +24,90 @@ const ONBOARDING_REASONS: Record<string, string> = {
   payout_account_not_registered: '/onboarding/payout',
 };
 
-export default function RequestCredit() {
-  const { simulate } = useLocalSearchParams<{ simulate?: string }>();
-  const { profile } = useAuth();
-  const [raw, setRawState] = useState('');
-  const [quote, setQuote] = useState<LoanQuote | null>(null);
-  const [quoting, setQuoting] = useState(false);
-  const [quoteError, setQuoteError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<{ msg: string; retryable: boolean } | null>(null);
-  const seq = useRef(0);
+const STEP = 5;
+const SHORTCUTS = [25, 50, 100];
 
-  const [showSchedule, setShowSchedule] = useState(false);
-  // Tasa de respaldo (BCV no respondió): el trabajador tiene que aceptarla explícitamente (§7.2).
-  const [acceptedStaleRate, setAcceptedStaleRate] = useState(false);
+/** Etiqueta del cargo según el método: interés, comisión o ambos. */
+function chargeLabel(q: LoanQuote): string {
+  const interest = toBig(q.total_interest_usd).gt(0);
+  const fees = toBig(q.total_fees_usd).gt(0);
+  if (fees && !interest) return 'Comisión';
+  if (fees && interest) return 'Intereses y comisiones';
+  return 'Intereses';
+}
+
+/**
+ * «Usar mi línea» (prototipo `INFO.pedir`): una sola pantalla. Monto con atajos y barra; cuota,
+ * intereses y total se recalculan solos; la cantidad de cuotas la decide el backend (decisión D1);
+ * se confirma con la huella en la misma pantalla.
+ */
+export default function RequestCredit() {
+  const { profile } = useAuth();
   const product = profile?.credit_product;
   const noProduct = profile ? product === null : false;
-  // Límite práctico del selector: min(max_amount_usd, credit_available_usd) (guía §7.1).
-  const maxAmount =
-    product && profile && toBig(product.max_amount_usd).lt(toBig(profile.credit_available_usd))
-      ? product.max_amount_usd
-      : profile?.credit_available_usd;
+
+  // Tope práctico: min(máximo del producto, cupo disponible) (guía §7.1).
+  const maxAmount: Money = useMemo(() => {
+    const avail = toBig(profile?.credit_available_usd);
+    if (!product) return avail.toFixed(2);
+    const max = toBig(product.max_amount_usd);
+    return (max.lt(avail) ? max : avail).toFixed(2);
+  }, [product, profile?.credit_available_usd]);
+  const minAmount = product ? Math.max(STEP, Math.ceil(Number(product.min_amount_usd))) : STEP;
+  const maxNumber = Number(maxAmount);
+  const canRequest = maxNumber >= minAmount && !noProduct;
+
+  const [amount, setAmountState] = useState<Money>(() =>
+    toBig(maxAmount).gte(50) ? '50.00' : toBig(maxAmount).toFixed(2),
+  );
+  const [quote, setQuote] = useState<LoanQuote | null>(null);
+  const [rate, setRate] = useState<Money | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<{ msg: string; retryable: boolean } | null>(null);
+  // Tasa de respaldo (BCV no respondió): el trabajador tiene que aceptarla explícitamente (§7.2).
+  const [acceptedStaleRate, setAcceptedStaleRate] = useState(false);
+  const [destination, setDestination] = useState<string | null>(null);
+  const seq = useRef(0);
 
   // Al cambiar el monto, la cotización anterior deja de valer.
-  const setRaw = (value: string) => {
-    setRawState(value);
+  const setAmount = (value: Money) => {
+    setAmountState(value);
     setQuote(null);
     setQuoteError(null);
+    setSendError(null);
     setAcceptedStaleRate(false);
   };
 
-  const amount = normalizeAmountInput(raw);
-  const valid = isValidAmount(amount);
-  // Ya no se asume cuota pareja: con "german" baja, y con "french" + comisiones la 1 es más alta.
-  const shape = quote?.installments.length ? scheduleShape(quote.installments) : null;
+  // Cuenta de destino: la principal (los desembolsos nuevos van ahí).
+  useEffect(() => {
+    let cancelled = false;
+    appApi
+      .payoutAccounts()
+      .then((list) => {
+        const p = list.find((a) => a.is_primary) ?? list[0];
+        if (!cancelled && p) setDestination(`${p.bank_code} · •••• ${p.phone.slice(-4)}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Cotizar es sin efectos: se recalcula al cambiar el monto (con debounce).
   useEffect(() => {
-    if (!valid || noProduct) return;
+    if (!canRequest || !toBig(amount).gt(0)) return;
     const id = ++seq.current;
     const t = setTimeout(async () => {
       setQuoting(true);
       try {
         const q = await appApi.quote(amount);
-        if (id === seq.current) setQuote(q);
+        if (id === seq.current) {
+          setQuote(q);
+          setRate(q.usd_to_bs_rate);
+        }
       } catch (e) {
         // Precondición sin cumplir (contrato o datos de cobro): llevar a esa pantalla (§7.2 forma B).
         const reason = e instanceof ApiError ? e.reason : undefined;
@@ -76,9 +119,14 @@ export default function RequestCredit() {
       } finally {
         if (id === seq.current) setQuoting(false);
       }
-    }, 450);
+    }, 350);
     return () => clearTimeout(t);
-  }, [amount, valid, noProduct]);
+  }, [amount, canRequest]);
+
+  const amountBs = toBs(amount, rate);
+  const shape = quote?.installments.length ? scheduleShape(quote.installments) : null;
+  const first = quote?.installments[0] ?? null;
+  const qRate = quote?.usd_to_bs_rate ?? null;
 
   const submit = async () => {
     if (!quote || quote.would_be_rejected) return;
@@ -87,8 +135,11 @@ export default function RequestCredit() {
       return;
     }
     setSendError(null);
-    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${formatUsd(quote.principal_usd)}`);
+    setConfirming(true);
+    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${formatBs(toBs(quote.principal_usd, qRate))}`);
+    setConfirming(false);
     if (!check.ok) return setSendError({ msg: check.message, retryable: false });
+    confirmHaptic();
     setSending(true);
     try {
       // Siempre la tasa que el trabajador vio, tal cual (§7.3): si cambió, el servidor responde
@@ -106,6 +157,8 @@ export default function RequestCredit() {
             amount: res.loan.principal_usd,
             // C2: lo que RECIBIÓ en Bs (principal × tasa), no el total a pagar de la cotización
             amount_bs: res.loan.principal_bs ?? '',
+            first_due: first?.due_date ?? '',
+            first_bs: first ? (toBs(first.total_amount_usd, qRate) ?? '') : '',
           },
         });
       } else {
@@ -131,20 +184,24 @@ export default function RequestCredit() {
           router.replace({ pathname: '/result', params: { status: 'in_review', message: messageFor(e) } });
           return;
         }
-        if (reason === 'fx_rate_confirmation_required') {
+        if (reason === 'fx_rate_confirmation_required' || reason === 'fx_rate_changed') {
           setQuote(null);
           setSendError({
-            msg: 'La tasa del día no está disponible y se usaría una de respaldo. Vuelve a escribir el monto para ver la tasa y confirmarla.',
+            msg:
+              reason === 'fx_rate_changed'
+                ? 'La tasa cambió desde que viste el monto. Revisa el monto nuevo y vuelve a confirmar.'
+                : 'La tasa del día no está disponible y se usaría una de respaldo. Revísala y acéptala para seguir.',
             retryable: false,
           });
-          return;
-        }
-        if (reason === 'fx_rate_changed') {
-          setQuote(null);
-          setSendError({
-            msg: 'La tasa cambió desde tu cotización. Vuelve a escribir el monto para cotizar de nuevo.',
-            retryable: false,
-          });
+          // Se vuelve a cotizar con el mismo monto para mostrar la tasa nueva.
+          seq.current += 1;
+          appApi
+            .quote(amount)
+            .then((q) => {
+              setQuote(q);
+              setRate(q.usd_to_bs_rate);
+            })
+            .catch(() => undefined);
           return;
         }
       }
@@ -154,258 +211,208 @@ export default function RequestCredit() {
     }
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader
-        title={simulate ? 'Simular crédito' : 'Solicitar crédito'}
-        subtitle={`Disponible: ${formatUsd(profile?.credit_available_usd)}`}
-      />
-      <Screen edges={['bottom']}>
-        <Card>
-          <T variant="label" color={colors.textMuted}>
-            ¿Cuánto necesitas? (USD)
-          </T>
-          <View style={styles.amountRow}>
-            <T style={styles.currency}>$</T>
-            <TextInput
-              value={raw}
-              onChangeText={setRaw}
-              keyboardType="decimal-pad"
-              placeholder="0,00"
-              placeholderTextColor="#C9CAD3"
-              style={styles.amountInput}
-              accessibilityLabel="Monto"
-            />
-          </View>
-          <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-            {['50', '100', '200'].map((v) => (
-              <Pressable key={v} style={styles.chip} onPress={() => setRaw(v)}>
-                <T variant="label">${v}</T>
-              </Pressable>
-            ))}
-            {maxAmount && toBig(maxAmount).gt(0) ? (
-              <Pressable style={styles.chip} onPress={() => setRaw(maxAmount)}>
-                <T variant="label">Máximo</T>
-              </Pressable>
-            ) : null}
-          </View>
-        </Card>
+  const chipOptions = [
+    ...SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
+      key: v.toFixed(2),
+      label: rate ? `${Math.round((v * Number(rate)) / 1000)} mil` : `$${v}`,
+      accessibilityLabel: rate ? formatBs(toBs(v.toFixed(2), rate)) : formatUsd(v.toFixed(2)),
+    })),
+    ...(maxNumber >= minAmount ? [{ key: maxAmount, label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }] : []),
+  ];
 
-        <View style={{ marginTop: space.md }}>
-          {noProduct ? (
-            <Banner
-              tone="warning"
-              title="Sin producto de crédito"
-              message="Todavía no tienes un producto de crédito asignado. Contacta a RRHH de tu empresa."
-            />
-          ) : quoting ? (
-            <Card style={{ alignItems: 'center', padding: space.lg }}>
-              <ActivityIndicator color={colors.primary} />
-              <T color={colors.textMuted} style={{ marginTop: space.sm }}>
-                Calculando…
-              </T>
-            </Card>
-          ) : quoteError ? (
-            <Banner tone="error" message={quoteError} />
-          ) : quote ? (
-            <Card>
-              <T variant="label" color={colors.textMuted}>
-                {shape?.kind === 'even' ? 'Pagarás' : 'Primera cuota'}
-              </T>
-              <T variant="amount" style={{ fontSize: 28 }}>
-                {shape?.kind === 'even'
-                  ? `${quote.installments_count} × ${formatUsd(shape.amount)}`
-                  : formatUsd(quote.installments[0]?.total_amount_usd)}
-              </T>
-              {shape && shapeHint(shape, quote.installments_count) ? (
-                <T variant="caption" color={colors.textMuted}>
-                  {shapeHint(shape, quote.installments_count)}
-                </T>
-              ) : null}
-              <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.sm }} />
-              <Row label="Recibes" value={formatUsd(quote.principal_usd)} />
-              <ChargeBreakdown
-                method={quote.amortization_method}
-                totalCharge={quote.total_charge_usd}
-                totalInterest={quote.total_interest_usd}
-                totalFees={quote.total_fees_usd}
-                fees={quote.fees}
-              />
-              <Row label="Tasa BCV" value={formatBs(quote.usd_to_bs_rate)} />
-              {quote.installments[0] ? (
-                <Row label="Primera cuota" value={formatCivilDate(quote.installments[0].due_date)} />
-              ) : null}
-              <Row label="Total a pagar" value={formatUsd(quote.total_payable_usd)} strong />
-              <Row label="Equivalente en Bs" value={formatBs(quote.total_payable_bs)} />
-              {quote.installments.length ? (
-                <Pressable
-                  onPress={() => setShowSchedule((v) => !v)}
-                  style={styles.scheduleToggle}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: showSchedule }}
-                >
-                  <T variant="label" color={colors.primary}>
-                    {showSchedule ? 'Ocultar cronograma' : `Ver cronograma (${quote.installments.length} cuotas)`}
-                  </T>
-                  <Ionicons name={showSchedule ? 'chevron-up' : 'chevron-down'} size={16} color={colors.primary} />
-                </Pressable>
-              ) : null}
-              {showSchedule
-                ? quote.installments.map((i) => (
-                    <View key={i.sequence_number} style={styles.scheduleRow}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                        <T variant="label">
-                          Cuota {i.sequence_number} · {formatCivilDate(i.due_date)}
-                        </T>
-                        <T variant="label">{formatUsd(i.total_amount_usd)}</T>
-                      </View>
-                      <T variant="caption" color={colors.textMuted}>
-                        {installmentBreakdown(i)}
-                      </T>
-                    </View>
-                  ))
-                : null}
-              {quote.fx_rate_is_stale || quote.fx_rate_confirmation_required ? (
-                <View style={{ marginTop: space.sm, gap: space.sm }}>
-                  <Banner
-                    tone="warning"
-                    title="Tasa de respaldo"
-                    message={`El BCV no respondió: se usa la tasa del ${formatCivilDate(
-                      quote.fx_rate_source_date ?? quote.fx_rate_date,
-                    )} (${quote.fx_rate_age_days} día${quote.fx_rate_age_days === 1 ? '' : 's'} de antigüedad).`}
-                  />
-                  {quote.fx_rate_confirmation_required ? (
-                    <Pressable
-                      onPress={() => setAcceptedStaleRate((v) => !v)}
-                      style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: acceptedStaleRate }}
-                    >
-                      <Ionicons
-                        name={acceptedStaleRate ? 'checkbox' : 'square-outline'}
-                        size={22}
-                        color={colors.primary}
-                      />
-                      <T style={{ flex: 1 }}>Acepto usar esta tasa ({formatBs(quote.usd_to_bs_rate)} por dólar)</T>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-              {quote.would_be_rejected && quote.exceeds_credit_limit ? (
-                // Lo único que falla es el cupo: en vez de un error, se ofrece el extra-crédito.
-                <View style={{ marginTop: space.sm, gap: space.sm }}>
-                  <Banner
-                    tone="info"
-                    title="Supera tu cupo disponible"
-                    message={`Puedes pedirlo como extra-crédito: RRHH de tu empresa lo revisa y puede aprobarlo completo o por un monto menor. Tu cupo hoy es ${formatUsd(profile?.credit_available_usd)}.`}
-                  />
-                  <Button
-                    title="Pedir como extra-crédito"
-                    icon="trending-up"
-                    variant="outline"
-                    onPress={() => router.push({ pathname: '/extra-credit/new', params: { amount } })}
-                  />
-                </View>
-              ) : quote.would_be_rejected ? (
-                <View style={{ marginTop: space.sm }}>
-                  <Banner
-                    tone="warning"
-                    title="No podemos aprobar este monto"
-                    message={quote.rejection_reason ?? 'Prueba con un monto menor.'}
-                  />
-                </View>
-              ) : null}
-            </Card>
-          ) : (
-            <T color={colors.textMuted} style={{ textAlign: 'center' }}>
-              Escribe un monto para ver tus cuotas.
-            </T>
-          )}
+  const receiveLabel = quote ? `Recibir ${formatBs(toBs(quote.principal_usd, qRate))}` : 'Recibir';
+
+  return (
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: palette.fondo }}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <RialMark height={18} />
+        <View style={styles.head}>
+          <BackButton />
+          <Text style={styles.headTitle}>Usar mi línea</Text>
         </View>
 
-        {sendError ? (
-          <View style={{ marginTop: space.md }}>
-            <Banner
-              tone="error"
-              title={sendError.retryable ? 'No pudimos confirmar' : undefined}
-              message={sendError.retryable ? `${sendError.msg} Reintentar no duplica el crédito.` : sendError.msg}
-            />
-          </View>
-        ) : null}
+        {noProduct ? (
+          <Banner
+            tone="warning"
+            title="Sin producto de crédito"
+            message="Todavía no tienes un producto de crédito asignado. Habla con RRHH de tu empresa."
+          />
+        ) : !canRequest ? (
+          <Banner tone="info" message="Ahora no tienes cupo disponible. Cuando pagues tus cuotas, se libera." />
+        ) : (
+          <>
+            <View style={styles.amountBlock} accessible accessibilityLabel={amountBs ? formatBs(amountBs) : formatUsd(amount)}>
+              <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>
+                {amountBs ? formatBs(amountBs) : formatUsd(amount)}
+              </Text>
+              <Text style={styles.amountNote}>
+                {amountBs ? `≈ ${formatUsd(amount)} · tasa BCV de hoy` : 'Calculando en bolívares…'}
+              </Text>
+            </View>
 
-        <Button
-          title={
-            sendError?.retryable ? 'Reintentar' : quote ? `Recibir ${formatUsd(quote.principal_usd)}` : 'Solicitar'
-          }
-          icon="flash"
-          style={{ marginTop: space.lg }}
-          disabled={!quote || quote.would_be_rejected || quoting || noProduct}
-          onPress={submit}
-        />
-        <T variant="caption" color={colors.textMuted} style={{ textAlign: 'center', marginTop: space.sm }}>
-          El dinero se envía de inmediato a tu pago móvil registrado.
-        </T>
-      </Screen>
+            <AmountSlider
+              value={Number(amount)}
+              min={minAmount}
+              max={maxNumber}
+              step={STEP}
+              onChange={(v) => setAmount((v >= maxNumber ? toBig(maxAmount) : toBig(String(v))).toFixed(2))}
+              formatValue={(v) => formatUsd(v.toFixed(2))}
+            />
+            <Chips variant="amount" options={chipOptions} value={amount} onChange={setAmount} />
+
+            <View style={styles.summary}>
+              {quoting && !quote ? (
+                <ActivityIndicator color={palette.azul} />
+              ) : quoteError ? (
+                <Text style={styles.error}>{quoteError}</Text>
+              ) : quote ? (
+                <>
+                  <SummaryRow
+                    label={shape?.kind === 'even' ? 'Cuota' : 'Primera cuota'}
+                    value={
+                      shape?.kind === 'even'
+                        ? `${quote.installments_count} × ${formatBs(toBs(shape.amount, qRate))}`
+                        : formatBs(toBs(first?.total_amount_usd, qRate))
+                    }
+                  />
+                  {shape && shapeHint(shape, quote.installments_count) ? (
+                    <Text style={styles.hint}>{shapeHint(shape, quote.installments_count)}</Text>
+                  ) : null}
+                  <SummaryRow label={chargeLabel(quote)} value={formatBs(toBs(quote.total_charge_usd, qRate))} />
+                  {first ? <SummaryRow label="Primera cuota" value={shortDate(first.due_date)} /> : null}
+                  <SummaryRow
+                    top
+                    label="Total a pagar"
+                    value={
+                      <Text style={styles.total}>
+                        {formatBs(quote.total_payable_bs)}
+                        <Text style={styles.totalUsd}> · {formatUsd(quote.total_payable_usd)}</Text>
+                      </Text>
+                    }
+                  />
+                </>
+              ) : (
+                <ActivityIndicator color={palette.azul} />
+              )}
+            </View>
+
+            {quote && (quote.fx_rate_is_stale || quote.fx_rate_confirmation_required) ? (
+              <View style={{ gap: 8 }}>
+                <Banner
+                  tone="warning"
+                  title="Tasa de respaldo"
+                  message={`El BCV no respondió: se usa la tasa del ${formatCivilDate(
+                    quote.fx_rate_source_date ?? quote.fx_rate_date,
+                  )} (${quote.fx_rate_age_days} día${quote.fx_rate_age_days === 1 ? '' : 's'} de antigüedad).`}
+                />
+                {quote.fx_rate_confirmation_required ? (
+                  <Pressable
+                    onPress={() => setAcceptedStaleRate((v) => !v)}
+                    style={styles.check}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: acceptedStaleRate }}
+                  >
+                    <Ionicons
+                      name={acceptedStaleRate ? 'checkbox' : 'square-outline'}
+                      size={22}
+                      color={palette.azul}
+                    />
+                    <Text style={[styles.hint, { flex: 1, fontSize: 14 }]}>
+                      Acepto usar esta tasa ({formatBs(quote.usd_to_bs_rate)} por dólar)
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {quote?.would_be_rejected && quote.exceeds_credit_limit ? (
+              // Lo único que falla es el cupo: en vez de un error, se ofrece el extra-crédito.
+              <View style={{ gap: 8 }}>
+                <Banner
+                  tone="info"
+                  title="Supera tu cupo disponible"
+                  message="Puedes pedirlo como extra-crédito: RRHH de tu empresa lo revisa y puede aprobarlo completo o por un monto menor."
+                />
+                <PillButton
+                  title="Pedir como extra-crédito"
+                  variant="outline"
+                  height={46}
+                  onPress={() => router.push({ pathname: '/extra-credit/new', params: { amount } })}
+                />
+              </View>
+            ) : quote?.would_be_rejected ? (
+              <Banner
+                tone="warning"
+                title="No podemos aprobar este monto"
+                message={quote.rejection_reason ?? 'Prueba con un monto menor.'}
+              />
+            ) : null}
+
+            {destination ? <Text style={styles.destination}>Llega a tu pago móvil {destination}</Text> : null}
+
+            {sendError ? (
+              <Banner
+                tone="error"
+                title={sendError.retryable ? 'No pudimos confirmar' : undefined}
+                message={sendError.retryable ? `${sendError.msg} Reintentar no duplica el crédito.` : sendError.msg}
+              />
+            ) : null}
+
+            <PillButton
+              title={confirming ? 'Verificando huella…' : sendError?.retryable ? 'Reintentar' : receiveLabel}
+              height={56}
+              icon={<Ionicons name="finger-print" size={20} color={palette.blanco} />}
+              disabled={!quote || quote.would_be_rejected || quoting || confirming}
+              onPress={() => void submit()}
+              style={{ marginTop: 4 }}
+            />
+          </>
+        )}
+      </ScrollView>
 
       <Modal visible={sending} transparent animationType="fade">
         <View style={styles.overlay}>
           <View style={styles.overlayCard}>
-            <Illustration
-              icon="paper-plane"
-              spinning
-              size={170}
-              badges={[
-                { icon: 'cash', color: colors.accent },
-                { icon: 'phone-portrait', color: colors.primary },
-              ]}
-            />
-            <T variant="h3" style={{ marginTop: space.lg, textAlign: 'center' }}>
-              Enviando tu dinero…
-            </T>
-            <T color={colors.textMuted} style={{ textAlign: 'center' }}>
-              Esto puede tardar unos segundos. No cierres la app.
-            </T>
+            <ActivityIndicator color={palette.azul} size="large" />
+            <Text style={styles.overlayTitle}>Enviando tu dinero</Text>
+            <Text style={[styles.hint, { textAlign: 'center' }]}>
+              Puede tardar unos segundos. No cierres la app.
+            </Text>
           </View>
         </View>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  amountRow: { flexDirection: 'row', alignItems: 'center', marginVertical: space.sm },
-  currency: { fontFamily: fonts.bold, fontSize: 36, color: colors.primary, marginRight: 4 },
-  amountInput: {
-    flex: 1,
-    minWidth: 0,
-    ...webNoOutline,
-    fontFamily: fonts.bold,
-    fontSize: 40,
-    color: colors.text,
-    padding: 0,
+  content: { flexGrow: 1, gap: 16, paddingHorizontal: 18, paddingTop: 6, paddingBottom: 20 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headTitle: { fontFamily: fonts.extrabold, fontSize: 16, color: palette.tinta },
+  amountBlock: { alignItems: 'center', gap: 2, paddingTop: 10 },
+  amount: {
+    fontFamily: fonts.extrabold,
+    fontSize: 38,
+    lineHeight: 42,
+    letterSpacing: -1.9,
+    color: palette.tinta,
+    fontVariant: ['tabular-nums'],
   },
-  scheduleToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.xs,
-    paddingTop: space.md,
-    paddingBottom: space.xs,
-  },
-  scheduleRow: { paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.primarySoft },
+  amountNote: { fontFamily: fonts.regular, fontSize: 14, color: palette.texto },
+  summary: { gap: 8, padding: 14, borderRadius: 18, backgroundColor: palette.blanco, minHeight: 60, justifyContent: 'center' },
+  total: { fontFamily: fonts.extrabold, fontSize: 14, color: palette.tinta, fontVariant: ['tabular-nums'] },
+  totalUsd: { fontFamily: fonts.medium, color: palette.texto },
+  hint: { fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
+  error: { fontFamily: fonts.semibold, fontSize: 14, color: palette.rojoTexto },
+  check: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
+  destination: { textAlign: 'center', fontFamily: fonts.regular, fontSize: 12.5, color: palette.texto },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(27,29,41,0.55)',
+    backgroundColor: 'rgba(8,21,48,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: space.lg,
+    padding: 24,
   },
-  overlayCard: {
-    backgroundColor: colors.white,
-    borderRadius: radius.xl,
-    padding: space.lg,
-    alignItems: 'center',
-    width: '100%',
-  },
+  overlayCard: { backgroundColor: palette.blanco, borderRadius: 22, padding: 24, alignItems: 'center', gap: 10, width: '100%' },
+  overlayTitle: { fontFamily: fonts.extrabold, fontSize: 18, color: palette.tinta },
 });

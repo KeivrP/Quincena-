@@ -1,16 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Modal, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import type { LoanDetail } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { ChargeBreakdown } from '../../components/ChargeBreakdown';
+import { PdfViewer } from '../../components/PdfViewer';
+import { BackButton, RialMark } from '../../components/rial/linea/parts';
 import { ReceiptActions } from '../../components/ReceiptActions';
 import { statusPill } from '../../components/CreditCard';
-import { Banner, Button, Card, OrangeHeader, Pill, Row, T } from '../../components/ui';
+import { Banner, Button, Card, Pill, Row, T } from '../../components/ui';
 import { formatBs, formatUsd, toBig } from '../../lib/money';
 import { downloadPdf, ReceiptError } from '../../lib/receipts';
 import {
@@ -21,7 +23,7 @@ import {
   loanOutstanding,
 } from '../../lib/schedule';
 import { formatCivilDate, formatInstantDate } from '../../lib/validators';
-import { colors, space } from '../../theme';
+import { colors, fonts, palette, space } from '../../theme';
 
 const INST_STATUS: Record<string, [string, string]> = {
   paid: ['Pagada', colors.success],
@@ -41,6 +43,7 @@ export default function CreditDetailScreen() {
   const [credit, setCredit] = useState<LoanDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
@@ -82,7 +85,11 @@ export default function CreditDetailScreen() {
       // La URL prefirmada vence en 1 hora: se pide el detalle de nuevo para traer una fresca (§3.6).
       const fresh = await appApi.loan(id);
       setCredit(fresh);
-      if (fresh.receipt_download_url) await WebBrowser.openBrowserAsync(fresh.receipt_download_url);
+      if (!fresh.receipt_download_url) return;
+      // M1: el comprobante se ve dentro de la app, sin guardarlo (la URL vence en 1 hora).
+      const file = await downloadPdf(fresh.receipt_download_url, `comprobante-credito-${fresh.id.slice(0, 8)}`);
+      setViewing(await file.base64());
+      file.delete();
     } catch (e) {
       setError(messageFor(e));
     } finally {
@@ -100,7 +107,13 @@ export default function CreditDetailScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Detalle del crédito" />
+      <SafeAreaView edges={['top']} style={{ paddingHorizontal: 16, paddingTop: 6, gap: 8 }}>
+        <RialMark />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <BackButton />
+          <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.tinta }}>Detalle del crédito</Text>
+        </View>
+      </SafeAreaView>
       <ScrollView
         contentContainerStyle={{ padding: space.md, paddingBottom: space.xl }}
         refreshControl={
@@ -171,7 +184,7 @@ export default function CreditDetailScreen() {
             <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.md }}>
               {credit.receipt_download_url ? (
                 <Button
-                  title="Comprobante"
+                  title="Ver contrato"
                   icon="document-text-outline"
                   variant="outline"
                   style={{ flex: 1 }}
@@ -279,6 +292,17 @@ export default function CreditDetailScreen() {
           </>
         ) : null}
       </ScrollView>
+      <Modal visible={!!viewing} animationType="slide" onRequestClose={() => setViewing(null)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
+          <View
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: space.md }}
+          >
+            <T variant="h3">Contrato del crédito</T>
+            <Button title="Cerrar" variant="ghost" onPress={() => setViewing(null)} />
+          </View>
+          {viewing ? <PdfViewer base64={viewing} /> : null}
+        </SafeAreaView>
+      </Modal>
     </View>
   );
 }
