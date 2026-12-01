@@ -67,7 +67,7 @@ function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
 
 export default function TabsLayout() {
   const { status, profile, mustChangePassword } = useAuth();
-  if (status !== 'signedIn') return <Redirect href="/welcome" />;
+  if (status !== 'signedIn') return <Redirect href="/login" />;
   const step = nextOnboardingStep(profile, mustChangePassword);
   if (step) return <Redirect href={step} />;
 

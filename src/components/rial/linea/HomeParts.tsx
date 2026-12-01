@@ -127,12 +127,16 @@ export function PromoCarousel({ promos, company }: { promos: Promotion[]; compan
                   style={StyleSheet.absoluteFill}
                 />
                 <View style={{ gap: 4, maxWidth: '70%' }}>
-                  <Text
-                    style={[styles.promoTag, { backgroundColor: p.tag_color ?? palette.naranja }]}
-                    numberOfLines={1}
-                  >
-                    {tag}
-                  </Text>
+                  <View style={styles.promoTags}>
+                    <Text style={[styles.promoTag, { backgroundColor: p.tag_color ?? palette.naranja }]}>
+                      {p.tag ?? 'PUBLICIDAD'}
+                    </Text>
+                    {p.exclusive_for_company && company ? (
+                      <Text style={[styles.promoTag, styles.promoTagSoft]} numberOfLines={1}>
+                        Exclusivo {company}
+                      </Text>
+                    ) : null}
+                  </View>
                   {p.headline ? <Text style={styles.promoBig}>{p.headline}</Text> : null}
                   <Text style={styles.promoTitle}>{p.title}</Text>
                   {p.subtitle ? <Text style={styles.promoSub}>{p.subtitle}</Text> : null}
@@ -210,6 +214,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   promoImage: { width: '100%', height: '100%' },
+  promoTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 2 },
+  promoTagSoft: { backgroundColor: 'rgba(255,255,255,0.16)', color: palette.blanco, flexShrink: 1 },
   promoTag: {
     alignSelf: 'flex-start',
     paddingVertical: 3,

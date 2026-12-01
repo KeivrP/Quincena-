@@ -318,9 +318,12 @@ export default function Profile() {
         </View>
 
         <PillButton title="Cerrar sesión" variant="danger" height={48} onPress={confirmLogout} />
-        <Pressable onPress={confirmForget} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center' }}>
-          <Text style={styles.forget}>Cerrar sesión en este teléfono</Text>
-        </Pressable>
+        {/* Solo con la huella activada hay diferencia: «Cerrar sesión» deja la entrada con huella lista. */}
+        {bioOn ? (
+          <Pressable onPress={confirmForget} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center' }}>
+            <Text style={styles.forget}>Cerrar sesión en este teléfono</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <PasswordSheet

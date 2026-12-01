@@ -1,8 +1,8 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Animated, Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BottomSheet, SegmentedControl } from '../components/rial';
+import { BottomSheet, easing, SegmentedControl, useReduceMotion } from '../components/rial';
 import { ActivateForm, LoginForm } from '../components/rial/entrada/AuthForms';
 import { exclusiveLabel, PillButton, RialTile, welcomeSlides, type WelcomeSlide } from '../components/rial/entrada';
 import { cachedBranding, cachedOnboardingPromotions } from '../lib/branding';
@@ -39,20 +39,22 @@ function SlideVisual({ slide, company }: { slide: WelcomeSlide; company: string 
         tagColor={promo.tag_color}
         company={promo.exclusive_for_company ? exclusiveLabel(company) : null}
       />
-      <View style={styles.frame}>
-        {promo.imageUri ? (
-          <Image
-            source={{ uri: promo.imageUri }}
-            style={styles.image}
-            resizeMode="cover"
-            accessibilityLabel={promo.title}
-          />
-        ) : (
-          <View style={[styles.image, styles.noImage]}>
-            {promo.headline ? <Text style={styles.headline}>{promo.headline}</Text> : null}
-          </View>
-        )}
-      </View>
+      {promo.imageUri || promo.headline ? (
+        <View style={styles.frame}>
+          {promo.imageUri ? (
+            <Image
+              source={{ uri: promo.imageUri }}
+              style={styles.image}
+              resizeMode="cover"
+              accessibilityLabel={promo.title}
+            />
+          ) : (
+            <View style={[styles.image, styles.noImage]}>
+              <Text style={styles.headline}>{promo.headline}</Text>
+            </View>
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -62,6 +64,10 @@ function SlideVisual({ slide, company }: { slide: WelcomeSlide; company: string 
  * publicidad que activa la empresa (la guardada en el último inicio de sesión; sin ella se omiten,
  * decisión D3); la 4 cierra con «¡Empecemos!». «Iniciar sesión» y «Activar mi cuenta» se abren en una
  * hoja aquí mismo, sin cambiar de pantalla.
+ *
+ * Las láminas se pasan deslizando con el dedo, con «Siguiente» o tocando un punto. En la hoja, cambiar
+ * entre «Iniciar sesión» y «Activar mi cuenta» desliza la pastilla del selector y trae el formulario
+ * desde el lado que se eligió.
  */
 export default function Welcome() {
   const slides = useMemo(() => welcomeSlides(cachedOnboardingPromotions()), []);
@@ -70,30 +76,71 @@ export default function Welcome() {
   const { abrir } = useLocalSearchParams<{ abrir?: string }>();
   const [i, setI] = useState(abrir === 'activar' ? slides.length - 1 : 0);
   const [sheet, setSheet] = useState<Sheet>(abrir === 'activar' ? 'activate' : null);
-  const slide = slides[i];
   const last = i === slides.length - 1;
-  const title = slide.kind === 'promo' ? slide.promo.title : slide.title;
-  const text = slide.kind === 'promo' ? slide.promo.subtitle : slide.text;
+  const { width } = useWindowDimensions();
+  // Solo la posición inicial: después manda el dedo
+  const [initialOffset] = useState(() => ({ x: i * width, y: 0 }));
+  const pager = useRef<ComponentRef<typeof ScrollView>>(null);
+  const goTo = (k: number) => {
+    setI(k);
+    pager.current?.scrollTo({ x: k * width, animated: true });
+  };
+
+  // Cambio de formulario dentro de la hoja: entra desde el lado de la opción elegida
+  const reduce = useReduceMotion();
+  const [enter] = useState(() => new Animated.Value(1));
+  const [from, setFrom] = useState(1);
+  const switchForm = (k: 'login' | 'activate') => {
+    if (k === sheet) return;
+    setFrom(k === 'activate' ? 1 : -1);
+    setSheet(k);
+    if (reduce) return;
+    enter.setValue(0);
+    Animated.timing(enter, { toValue: 1, duration: 260, easing: easing.sheet, useNativeDriver: true }).start();
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-      <View style={styles.top}>
+      <View style={[styles.top, styles.gutter]}>
         <Image source={R_NEGRO} style={styles.logo} resizeMode="contain" accessibilityLabel="Rial ½" />
       </View>
 
-      <View style={styles.center}>
-        <SlideVisual slide={slide} company={company} />
-        <View style={styles.copy}>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
-          {text ? <Text style={styles.text}>{text}</Text> : null}
-        </View>
+      <ScrollView
+        ref={pager}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        style={{ flex: 1 }}
+        contentOffset={initialOffset}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const k = Math.round(e.nativeEvent.contentOffset.x / width);
+          if (k !== i && k >= 0 && k < slides.length) setI(k);
+        }}
+      >
+        {slides.map((slide, k) => {
+          const title = slide.kind === 'promo' ? slide.promo.title : slide.title;
+          const text = slide.kind === 'promo' ? slide.promo.subtitle : slide.text;
+          return (
+            <View key={k} style={[styles.center, styles.gutter, { width }]}>
+              <SlideVisual slide={slide} company={company} />
+              <View style={styles.copy}>
+                <Text style={styles.title} accessibilityRole="header">
+                  {title}
+                </Text>
+                {text ? <Text style={styles.text}>{text}</Text> : null}
+              </View>
+            </View>
+          );
+        })}
+      </ScrollView>
+
+      <View style={styles.dotsRow}>
         <View style={styles.dots}>
           {slides.map((s, k) => (
             <Pressable
               key={k}
-              onPress={() => setI(k)}
+              onPress={() => goTo(k)}
               accessibilityRole="button"
               accessibilityLabel={`Pantalla ${k + 1} de ${slides.length}`}
               accessibilityState={{ selected: k === i }}
@@ -105,14 +152,16 @@ export default function Welcome() {
         </View>
       </View>
 
-      {last ? (
-        <View style={{ gap: 8 }}>
-          <PillButton title="Iniciar sesión" onPress={() => setSheet('login')} />
-          <PillButton title="Activar mi cuenta" variant="outline" height={50} onPress={() => setSheet('activate')} />
-        </View>
-      ) : (
-        <PillButton title="Siguiente" variant="dark" onPress={() => setI(i + 1)} />
-      )}
+      <View style={styles.gutter}>
+        {last ? (
+          <View style={{ gap: 8 }}>
+            <PillButton title="Iniciar sesión" onPress={() => setSheet('login')} />
+            <PillButton title="Activar mi cuenta" variant="outline" height={50} onPress={() => setSheet('activate')} />
+          </View>
+        ) : (
+          <PillButton title="Siguiente" variant="dark" onPress={() => goTo(i + 1)} />
+        )}
+      </View>
 
       <BottomSheet
         visible={sheet !== null}
@@ -120,16 +169,26 @@ export default function Welcome() {
         accessibilityLabel={sheet === 'activate' ? 'Activa tu cuenta' : 'Iniciar sesión'}
         style={styles.sheet}
       >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 22, paddingBottom: 8 }}>
-            <SegmentedControl
-              options={[
-                { key: 'login', label: 'Iniciar sesión' },
-                { key: 'activate', label: 'Activar mi cuenta' },
-              ]}
-              value={sheet ?? 'login'}
-              onChange={(k) => setSheet(k)}
-            />
+        <ScrollView
+          style={{ flexShrink: 1 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ gap: 22, paddingBottom: 8 }}
+        >
+          <SegmentedControl
+            options={[
+              { key: 'login', label: 'Iniciar sesión' },
+              { key: 'activate', label: 'Activar mi cuenta' },
+            ]}
+            value={sheet ?? 'login'}
+            onChange={switchForm}
+          />
+          <Animated.View
+            style={{
+              gap: 22,
+              opacity: enter,
+              transform: [{ translateX: enter.interpolate({ inputRange: [0, 1], outputRange: [from * 36, 0] }) }],
+            }}
+          >
             {sheet === 'activate' ? (
               <>
                 <View style={{ gap: 4 }}>
@@ -149,18 +208,20 @@ export default function Welcome() {
                 <LoginForm compact />
               </>
             )}
-          </ScrollView>
-        </KeyboardAvoidingView>
+          </Animated.View>
+        </ScrollView>
       </BottomSheet>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: palette.blanco, paddingHorizontal: 22, paddingBottom: 22 },
+  root: { flex: 1, backgroundColor: palette.blanco, paddingBottom: 22 },
+  gutter: { paddingHorizontal: 22 },
   top: { height: 40, justifyContent: 'center' },
   logo: { height: 22, width: 50 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 },
+  center: { alignItems: 'center', justifyContent: 'center', gap: 18 },
+  dotsRow: { alignItems: 'center', paddingTop: 6, paddingBottom: 26 },
   frame: { width: 256, height: 320, borderRadius: 22, ...shadows.sheet, backgroundColor: palette.blanco },
   image: { width: 256, height: 320, borderRadius: 22 },
   noImage: { backgroundColor: palette.azulSuave, alignItems: 'center', justifyContent: 'center' },

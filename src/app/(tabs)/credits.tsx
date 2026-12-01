@@ -67,9 +67,7 @@ export default function Credits() {
         }
       >
         <RialMark />
-        <ScreenTitle style={{ paddingTop: 6, paddingHorizontal: 2 }}>
-          {tab === 'credits' ? 'Mis créditos' : 'Movimientos'}
-        </ScreenTitle>
+        <ScreenTitle style={{ paddingTop: 6, paddingHorizontal: 2 }}>Mi línea</ScreenTitle>
         <SegmentedControl
           options={[
             { key: 'credits', label: 'Mis créditos' },

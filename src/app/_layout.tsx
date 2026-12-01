@@ -11,6 +11,7 @@ import { router, SplashScreen } from 'expo-router';
 import { Stack } from 'expo-router/stack';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
+import { KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../auth/AuthProvider';
 import { AppLock } from '../security/AppLock';
@@ -46,9 +47,16 @@ function RootStack() {
   if (!ready) return null;
   return (
     <>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-        <Stack.Screen name="result" options={{ gestureEnabled: false }} />
-      </Stack>
+      {/* Android va de borde a borde: la ventana no se encoge con el teclado. Aquí se aparta TODA la
+          app de una vez, para que ningún formulario quede tapado. En iOS cada pantalla usa el suyo. */}
+      <KeyboardAvoidingView
+        style={{ flex: 1, backgroundColor: colors.bg }}
+        behavior={Platform.OS === 'android' ? 'padding' : undefined}
+      >
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+          <Stack.Screen name="result" options={{ gestureEnabled: false }} />
+        </Stack>
+      </KeyboardAvoidingView>
       <AppLock />
     </>
   );
