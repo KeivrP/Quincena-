@@ -258,3 +258,22 @@ describe('lineAccess: ¿puede usar la línea?', () => {
     expect(lineAccess(null)).toMatchObject({ canRequest: false, reason: null, message: null });
   });
 });
+
+describe('monto en bolívares enteros', () => {
+  const { bsRange, bsToUsd } = jest.requireActual('../model') as typeof import('../model');
+
+  it('convierte cualquier bolívar entero a dólares con dos decimales', () => {
+    expect(bsToUsd(771, '38.50')).toBe('20.03');
+    expect(bsToUsd(770, '38.50')).toBe('20.00');
+    expect(bsToUsd(13398, '38.50')).toBe('348.00');
+  });
+
+  it('el rango nunca baja del mínimo ni pasa del cupo', () => {
+    expect(bsRange(20, '348.00', '38.50')).toEqual({ min: 770, max: 13398 });
+    // mínimo y cupo que no dan bolívares enteros: se redondea hacia adentro
+    const r = bsRange(20, '100.37', '38.4567');
+    expect(r).toEqual({ min: 770, max: 3859 });
+    expect(Number(bsToUsd(r.min, '38.4567'))).toBeGreaterThanOrEqual(20);
+    expect(Number(bsToUsd(r.max, '38.4567'))).toBeLessThanOrEqual(100.37);
+  });
+});

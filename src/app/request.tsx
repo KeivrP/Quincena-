@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, messageFor } from '../api/errors';
 import { appApi } from '../api/endpoints';
@@ -9,7 +18,7 @@ import type { LoanQuote } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { Chips, confirmHaptic } from '../components/rial';
 import { AmountSlider } from '../components/rial/linea/AmountSlider';
-import { AMOUNT_STEP, lineAccess, shortDate, toBs } from '../components/rial/linea/model';
+import { AMOUNT_STEP, bsRange, bsToUsd, lineAccess, shortDate, toBs } from '../components/rial/linea/model';
 import { BackButton, PillButton, RialMark, SummaryRow } from '../components/rial/linea/parts';
 import { Banner } from '../components/ui';
 import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
@@ -26,6 +35,9 @@ const ONBOARDING_REASONS: Record<string, string> = {
 
 const STEP = AMOUNT_STEP;
 const SHORTCUTS = [25, 50, 100];
+
+/** 13398 → «13.398» */
+const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 /** Etiqueta del cargo según el método: interés, comisión o ambos. */
 function chargeLabel(q: LoanQuote): string {
@@ -69,6 +81,11 @@ export default function RequestCredit() {
   const seq = useRef(0);
   // Mientras se arrastra la barra del monto, la pantalla no se desplaza (si no, se roban el gesto)
   const [sliding, setSliding] = useState(false);
+  // El trabajador elige en BOLÍVARES ENTEROS (de 1 en 1); `amount` es su equivalente en dólares,
+  // que es lo que recibe el servidor. null = el monto vino de un atajo o todavía no hay tasa.
+  const [bsChoice, setBsChoice] = useState<number | null>(null);
+  // Texto del monto mientras se escribe a mano; null cuando el campo no tiene el foco.
+  const [typing, setTyping] = useState<string | null>(null);
 
   // Al cambiar el monto, la cotización anterior deja de valer.
   const setAmount = (value: Money) => {
@@ -122,6 +139,40 @@ export default function RequestCredit() {
   }, [amount, canRequest]);
 
   const amountBs = toBs(amount, rate);
+  const range = useMemo(() => (rate ? bsRange(minAmount, maxAmount, rate) : null), [rate, minAmount, maxAmount]);
+  /** Bolívares que muestra la pantalla: los elegidos o, si vino de un atajo, los que da la tasa. */
+  const shownBs = bsChoice ?? (amountBs ? Math.round(Number(amountBs)) : null);
+
+  /** Elige un monto en bolívares enteros, acotado al rango. */
+  const chooseBs = (bs: number) => {
+    if (!rate || !range) return;
+    const clamped = Math.min(range.max, Math.max(range.min, Math.round(bs)));
+    // En el tope se pide el cupo exacto en dólares, no su redondeo
+    if (clamped >= range.max) {
+      setBsChoice(null);
+      setAmount(toBig(maxAmount).toFixed(2));
+      return;
+    }
+    const usd = toBig(bsToUsd(clamped, rate));
+    setBsChoice(clamped);
+    setAmount((usd.lt(minAmount) ? toBig(String(minAmount)) : usd.gt(toBig(maxAmount)) ? toBig(maxAmount) : usd).toFixed(2));
+  };
+  /** Los atajos fijan el monto en dólares: se muestra el bolívar que resulte. */
+  const pickShortcut = (value: Money) => {
+    setBsChoice(null);
+    setAmount(value);
+  };
+  const onTypeAmount = (text: string) => {
+    const digits = text.replace(/\D/g, '').replace(/^0+/, '').slice(0, 9);
+    setTyping(digits);
+    const bs = Number(digits);
+    if (range && digits && bs >= range.min && bs <= range.max) chooseBs(bs);
+  };
+  /** Al salir del campo, un monto fuera del rango se lleva al límite más cercano. */
+  const endTyping = () => {
+    if (typing) chooseBs(Number(typing));
+    setTyping(null);
+  };
   const shape = quote?.installments.length ? scheduleShape(quote.installments) : null;
   const first = quote?.installments[0] ?? null;
   const qRate = quote?.usd_to_bs_rate ?? null;
@@ -193,6 +244,7 @@ export default function RequestCredit() {
                 : 'La tasa del día no está disponible y se usaría una de respaldo. Revísala y acéptala para seguir.',
             retryable: false,
           });
+          setBsChoice(null);
           // Se vuelve a cotizar con el mismo monto para mostrar la tasa nueva.
           seq.current += 1;
           appApi
@@ -249,29 +301,82 @@ export default function RequestCredit() {
           />
         ) : (
           <>
-            <View
-              style={styles.amountBlock}
-              accessible
-              accessibilityLabel={amountBs ? formatBs(amountBs) : formatUsd(amount)}
-            >
-              <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>
-                {amountBs ? formatBs(amountBs) : formatUsd(amount)}
-              </Text>
+            <View style={styles.amountBlock}>
+              {range && shownBs !== null ? (
+                <View style={styles.amountRow}>
+                  <Pressable
+                    onPress={() => chooseBs(shownBs - 1)}
+                    disabled={shownBs <= range.min}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Un bolívar menos"
+                    style={({ pressed }) => [styles.stepBtn, (pressed || shownBs <= range.min) && styles.stepBtnOff]}
+                  >
+                    <Ionicons name="remove" size={20} color={palette.tinta} />
+                  </Pressable>
+                  <View style={styles.amountField}>
+                    <Text style={[styles.amount, styles.amountInRow]}>Bs.</Text>
+                    <TextInput
+                      value={groupThousands(typing ?? String(shownBs))}
+                      onChangeText={onTypeAmount}
+                      onFocus={() => setTyping(String(shownBs))}
+                      onBlur={endTyping}
+                      onSubmitEditing={endTyping}
+                      keyboardType="number-pad"
+                      returnKeyType="done"
+                      maxLength={11}
+                      selectTextOnFocus
+                      accessibilityLabel="Monto en bolívares"
+                      style={[styles.amount, styles.amountInRow, styles.amountInput]}
+                    />
+                  </View>
+                  <Pressable
+                    onPress={() => chooseBs(shownBs + 1)}
+                    disabled={shownBs >= range.max}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Un bolívar más"
+                    style={({ pressed }) => [styles.stepBtn, (pressed || shownBs >= range.max) && styles.stepBtnOff]}
+                  >
+                    <Ionicons name="add" size={20} color={palette.tinta} />
+                  </Pressable>
+                </View>
+              ) : (
+                <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatUsd(amount)}
+                </Text>
+              )}
               <Text style={styles.amountNote}>
-                {amountBs ? `≈ ${formatUsd(amount)} · tasa BCV de hoy` : 'Calculando en bolívares…'}
+                {amountBs
+                  ? typing !== null && range && (Number(typing) < range.min || Number(typing) > range.max)
+                    ? `Entre ${formatBs(String(range.min))} y ${formatBs(String(range.max))}`
+                    : `≈ ${formatUsd(amount)} · tasa BCV de hoy`
+                  : 'Calculando en bolívares…'}
               </Text>
             </View>
 
-            <AmountSlider
-              value={Number(amount)}
-              min={minAmount}
-              max={maxNumber}
-              step={STEP}
-              onSlidingChange={setSliding}
-              onChange={(v) => setAmount((v >= maxNumber ? toBig(maxAmount) : toBig(String(v))).toFixed(2))}
-              formatValue={(v) => formatUsd(v.toFixed(2))}
-            />
-            <Chips variant="amount" options={chipOptions} value={amount} onChange={setAmount} />
+            {range && shownBs !== null ? (
+              <AmountSlider
+                value={shownBs}
+                min={range.min}
+                max={range.max}
+                step={1}
+                onSlidingChange={setSliding}
+                onChange={chooseBs}
+                formatValue={(v) => formatBs(String(v))}
+              />
+            ) : (
+              <AmountSlider
+                value={Number(amount)}
+                min={minAmount}
+                max={maxNumber}
+                step={STEP}
+                onSlidingChange={setSliding}
+                onChange={(v) => setAmount((v >= maxNumber ? toBig(maxAmount) : toBig(String(v))).toFixed(2))}
+                formatValue={(v) => formatUsd(v.toFixed(2))}
+              />
+            )}
+            <Chips variant="amount" options={chipOptions} value={amount} onChange={pickShortcut} />
 
             <View style={styles.summary}>
               {quoting && !quote ? (
@@ -405,6 +510,20 @@ const styles = StyleSheet.create({
     color: palette.tinta,
     fontVariant: ['tabular-nums'],
   },
+  amountRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  // Un poco más chico que el monto suelto: en teléfonos angostos caben «Bs. 13.398» y los dos botones
+  amountInRow: { fontSize: 32, lineHeight: 40, letterSpacing: -1.2 },
+  amountField: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  amountInput: { minWidth: 60, padding: 0, textAlign: 'left' },
+  stepBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: palette.blanco,
+  },
+  stepBtnOff: { opacity: 0.4 },
   amountNote: { fontFamily: fonts.regular, fontSize: 14, color: palette.texto },
   summary: {
     gap: 8,

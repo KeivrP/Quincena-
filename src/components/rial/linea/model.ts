@@ -42,6 +42,22 @@ export function toBs(usd: Money | null | undefined, rate: Money | null | undefin
   return cents.round(0, 3 /* roundUp */).div(100).toFixed(2);
 }
 
+/**
+ * Bolívares enteros → dólares con dos decimales (medio céntimo hacia arriba). El servidor recibe el
+ * monto en dólares, así que lo que llega puede diferir en céntimos de bolívar del número elegido.
+ */
+export function bsToUsd(bs: number, rate: Money): Money {
+  return toBig(String(bs)).div(toBig(rate)).round(2, 1 /* roundHalfUp */).toFixed(2);
+}
+
+/** Rango de la barra en bolívares enteros: nunca por debajo del mínimo ni por encima del cupo. */
+export function bsRange(minUsd: number, maxUsd: Money, rate: Money): { min: number; max: number } {
+  const r = toBig(rate);
+  const min = Number(toBig(String(minUsd)).times(r).round(0, 3 /* roundUp */).toFixed(0));
+  const max = Number(toBig(maxUsd).times(r).round(0, 0 /* roundDown */).toFixed(0));
+  return { min, max: Math.max(min, max) };
+}
+
 function parts(date: string): [number, number, number] | null {
   const m = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
