@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Keyboard,
   Modal,
   Pressable,
   ScrollView,
@@ -24,7 +26,7 @@ import { Banner } from '../components/ui';
 import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
 import { scheduleShape, shapeHint } from '../lib/schedule';
 import { formatCivilDate } from '../lib/validators';
-import { confirmSensitiveAction } from '../security/device';
+import { canUseDeviceLock, confirmSensitiveAction } from '../security/device';
 import { fonts, palette } from '../theme';
 
 // Reasones de negocio que mandan a otra pantalla en vez de mostrarse como error genérico.
@@ -35,6 +37,22 @@ const ONBOARDING_REASONS: Record<string, string> = {
 
 const STEP = AMOUNT_STEP;
 const SHORTCUTS = [25, 50, 100];
+/** Atajos en bolívares redondos, que es como se piensa el monto. */
+const SHORTCUTS_BS = [1000, 2000, 5000];
+
+/** Pregunta de sí o no con el diálogo del sistema. */
+const ask = (title: string, message: string, yes: string) =>
+  new Promise<boolean>((resolve) =>
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+        { text: yes, onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
 
 /** 13398 → «13.398» */
 const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -86,6 +104,7 @@ export default function RequestCredit() {
   const [bsChoice, setBsChoice] = useState<number | null>(null);
   // Texto del monto mientras se escribe a mano; null cuando el campo no tiene el foco.
   const [typing, setTyping] = useState<string | null>(null);
+  const amountInput = useRef<ComponentRef<typeof TextInput>>(null);
 
   // Al cambiar el monto, la cotización anterior deja de valer.
   const setAmount = (value: Money) => {
@@ -155,12 +174,15 @@ export default function RequestCredit() {
     }
     const usd = toBig(bsToUsd(clamped, rate));
     setBsChoice(clamped);
-    setAmount((usd.lt(minAmount) ? toBig(String(minAmount)) : usd.gt(toBig(maxAmount)) ? toBig(maxAmount) : usd).toFixed(2));
+    setAmount(
+      (usd.lt(minAmount) ? toBig(String(minAmount)) : usd.gt(toBig(maxAmount)) ? toBig(maxAmount) : usd).toFixed(2),
+    );
   };
   /** Los atajos fijan el monto en dólares: se muestra el bolívar que resulte. */
-  const pickShortcut = (value: Money) => {
+  const pickShortcut = (key: string) => {
+    if (key.startsWith('bs:')) return chooseBs(Number(key.slice(3)));
     setBsChoice(null);
-    setAmount(value);
+    setAmount(key);
   };
   const onTypeAmount = (text: string) => {
     const digits = text.replace(/\D/g, '').replace(/^0+/, '').slice(0, 9);
@@ -173,6 +195,12 @@ export default function RequestCredit() {
     if (typing) chooseBs(Number(typing));
     setTyping(null);
   };
+  // En Android, cerrar el teclado con «atrás» no le quita el foco al campo: se lo quitamos aquí
+  // para que el monto escrito se aplique.
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => amountInput.current?.blur());
+    return () => sub.remove();
+  }, []);
   const shape = quote?.installments.length ? scheduleShape(quote.installments) : null;
   const first = quote?.installments[0] ?? null;
   const qRate = quote?.usd_to_bs_rate ?? null;
@@ -185,9 +213,17 @@ export default function RequestCredit() {
     }
     setSendError(null);
     setConfirming(true);
-    const check = await confirmSensitiveAction(
-      `Confirma que quieres recibir ${formatBs(toBs(quote.principal_usd, qRate))}`,
-    );
+    const receive = formatBs(toBs(quote.principal_usd, qRate));
+    // Sin huella ni PIN en el teléfono no hay nada que confirme: se pregunta antes de pedir dinero,
+    // para que un toque suelto no saque un crédito.
+    if (!(await canUseDeviceLock())) {
+      const total = formatBs(quote.total_payable_bs);
+      if (!(await ask(`¿Recibir ${receive}?`, `Pagarás ${total} en total.`, 'Recibir'))) {
+        setConfirming(false);
+        return;
+      }
+    }
+    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${receive}`);
     setConfirming(false);
     if (!check.ok) return setSendError({ msg: check.message, retryable: false });
     confirmHaptic();
@@ -264,11 +300,17 @@ export default function RequestCredit() {
   };
 
   const chipOptions = [
-    ...SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
-      key: v.toFixed(2),
-      label: rate ? `${Math.round((v * Number(rate)) / 1000)} mil` : `$${v}`,
-      accessibilityLabel: rate ? formatBs(toBs(v.toFixed(2), rate)) : formatUsd(v.toFixed(2)),
-    })),
+    ...(range
+      ? SHORTCUTS_BS.filter((v) => v >= range.min && v < range.max).map((v) => ({
+          key: `bs:${v}`,
+          label: `${v / 1000} mil`,
+          accessibilityLabel: formatBs(String(v)),
+        }))
+      : SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
+          key: v.toFixed(2),
+          label: `${v}`,
+          accessibilityLabel: formatUsd(v.toFixed(2)),
+        }))),
     ...(maxNumber >= minAmount
       ? [{ key: maxAmount, label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }]
       : []),
@@ -317,15 +359,18 @@ export default function RequestCredit() {
                   <View style={styles.amountField}>
                     <Text style={[styles.amount, styles.amountInRow]}>Bs.</Text>
                     <TextInput
+                      ref={amountInput}
                       value={groupThousands(typing ?? String(shownBs))}
+                      placeholder={groupThousands(String(shownBs))}
+                      placeholderTextColor={palette.lineaCampo}
                       onChangeText={onTypeAmount}
-                      onFocus={() => setTyping(String(shownBs))}
+                      // Al tocar, el campo se vacía para escribir el monto de cero
+                      onFocus={() => setTyping('')}
                       onBlur={endTyping}
                       onSubmitEditing={endTyping}
                       keyboardType="number-pad"
                       returnKeyType="done"
                       maxLength={11}
-                      selectTextOnFocus
                       accessibilityLabel="Monto en bolívares"
                       style={[styles.amount, styles.amountInRow, styles.amountInput]}
                     />
@@ -376,7 +421,12 @@ export default function RequestCredit() {
                 formatValue={(v) => formatUsd(v.toFixed(2))}
               />
             )}
-            <Chips variant="amount" options={chipOptions} value={amount} onChange={pickShortcut} />
+            <Chips
+              variant="amount"
+              options={chipOptions}
+              value={bsChoice !== null ? `bs:${bsChoice}` : amount}
+              onChange={pickShortcut}
+            />
 
             <View style={styles.summary}>
               {quoting && !quote ? (

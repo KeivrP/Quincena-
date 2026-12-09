@@ -153,7 +153,7 @@ export interface CreditView {
 }
 
 /** Fecha civil (Caracas) de un instante, sin depender de la zona del teléfono. */
-function civil(instant: string | null | undefined): string | null {
+export function civil(instant: string | null | undefined): string | null {
   if (!instant) return null;
   const t = Date.parse(instant);
   if (Number.isNaN(t)) return instant.slice(0, 10);

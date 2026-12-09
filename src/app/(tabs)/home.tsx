@@ -96,6 +96,14 @@ export default function Home() {
     };
   }, [profile]);
 
+  // Sin huella ni PIN en el teléfono, el ojo muestra el saldo sin pedir nada
+  const [hasLock, setHasLock] = useState(true);
+  useEffect(() => {
+    canUseDeviceLock()
+      .then(setHasLock)
+      .catch(() => setHasLock(false));
+  }, []);
+
   const toggleEye = async () => {
     if (revealed) return setRevealed(false);
     // El saldo se ve solo con la huella (o el PIN del teléfono, si no hay huella).
@@ -182,7 +190,9 @@ export default function Home() {
           back={back}
         />
         <Text style={styles.eyeHint}>
-          {revealed ? 'Toca el ojo para ocultar tu saldo' : 'Toca el ojo y confirma con tu huella para ver tu saldo'}
+          {revealed ? 'Toca el ojo para ocultar tu saldo' : hasLock
+              ? 'Toca el ojo y confirma con tu huella para ver tu saldo'
+              : 'Toca el ojo para ver tu saldo'}
         </Text>
 
         {error ? <Banner tone="error" message={error} /> : null}

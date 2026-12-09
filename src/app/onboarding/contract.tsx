@@ -13,6 +13,8 @@ import { PdfViewer } from '../../components/PdfViewer';
 import { confirmHaptic } from '../../components/rial';
 import { InlineError } from '../../components/rial/entrada/AuthForms';
 import { CONTRACT_POINTS, PillButton, StepHeader } from '../../components/rial/entrada';
+import { BackButton, RialMark } from '../../components/rial/linea/parts';
+import { formatInstantDate } from '../../lib/validators';
 import { downloadPdf } from '../../lib/receipts';
 import { authenticateWithDevice, canUseDeviceLock } from '../../security/device';
 import { fonts, palette } from '../../theme';
@@ -47,7 +49,7 @@ async function downloadContract(url: string): Promise<Viewed> {
  */
 export default function ContractScreen() {
   const insets = useSafeAreaInsets();
-  const { refreshProfile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const [contract, setContract] = useState<CreditAgreement | null>(null);
   const [accepted, setAccepted] = useState(false);
   const [signing, setSigning] = useState(false);
@@ -159,11 +161,27 @@ export default function ContractScreen() {
     }
   };
 
+  // Desde Perfil se llega aquí con el contrato ya firmado: se consulta, no se vuelve a firmar.
+  const signed = contract ? contract.signed : !!profile?.credit_agreement_signed;
+  const signedOn = contract?.accepted_at ? formatInstantDate(contract.accepted_at) : null;
+
   const signLabel = verifying ? 'Verificando huella…' : hasLock ? 'Firmar con huella' : 'Firmar contrato';
 
   return (
     <View style={{ flex: 1, backgroundColor: palette.fondo }}>
-      <StepHeader step={2} />
+      {signed ? (
+        <View style={[styles.signedHead, { paddingTop: insets.top + 6 }]}>
+          <RialMark height={18} />
+          <View style={styles.signedTitleRow}>
+            <BackButton />
+            <Text style={styles.signedTitle} accessibilityRole="header">
+              Contrato marco
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <StepHeader step={2} />
+      )}
       <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 18 }]}>
         {error ? <InlineError message={error} /> : null}
         {notice ? (
@@ -179,7 +197,13 @@ export default function ContractScreen() {
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.docTitle}>Contrato marco de crédito</Text>
-              <Text style={styles.docSub}>Otorgante: Soluciones Financieras 2024</Text>
+              <Text style={styles.docSub}>
+                {signed
+                  ? signedOn
+                    ? `Lo firmaste el ${signedOn}`
+                    : 'Ya lo firmaste'
+                  : 'Otorgante: Soluciones Financieras 2024'}
+              </Text>
             </View>
             {!contract ? <ActivityIndicator color={palette.azul} /> : null}
           </View>
@@ -190,7 +214,7 @@ export default function ContractScreen() {
             </View>
           ))}
           <PillButton
-            title="Leer contrato aquí"
+            title={signed ? 'Ver contrato' : 'Leer contrato aquí'}
             variant="outline"
             height={42}
             loading={opening}
@@ -199,26 +223,30 @@ export default function ContractScreen() {
           />
         </View>
 
-        <Pressable
-          onPress={() => setAccepted((a) => !a)}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: accepted }}
-          style={styles.agree}
-        >
-          <View style={[styles.box, accepted && styles.boxOn]}>
-            {accepted ? <Text style={styles.boxMark}>✓</Text> : null}
-          </View>
-          <Text style={styles.agreeText}>He leído el contrato y acepto sus condiciones</Text>
-        </Pressable>
+        {signed ? null : (
+          <>
+            <Pressable
+              onPress={() => setAccepted((a) => !a)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: accepted }}
+              style={styles.agree}
+            >
+              <View style={[styles.box, accepted && styles.boxOn]}>
+                {accepted ? <Text style={styles.boxMark}>✓</Text> : null}
+              </View>
+              <Text style={styles.agreeText}>He leído el contrato y acepto sus condiciones</Text>
+            </Pressable>
 
-        <PillButton
-          title={signLabel}
-          icon={hasLock ? 'finger-print' : undefined}
-          disabled={!accepted || !contract || verifying}
-          loading={signing}
-          onPress={sign}
-          style={{ marginTop: 'auto' }}
-        />
+            <PillButton
+              title={signLabel}
+              icon={hasLock ? 'finger-print' : undefined}
+              disabled={!accepted || !contract || verifying}
+              loading={signing}
+              onPress={sign}
+              style={{ marginTop: 'auto' }}
+            />
+          </>
+        )}
       </ScrollView>
 
       <Modal visible={viewerOpen && !!viewed} animationType="slide" onRequestClose={() => setViewerOpen(false)}>
@@ -242,6 +270,9 @@ export default function ContractScreen() {
 }
 
 const styles = StyleSheet.create({
+  signedHead: { gap: 16, paddingHorizontal: 18, paddingBottom: 4, alignItems: 'stretch' },
+  signedTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  signedTitle: { fontFamily: fonts.extrabold, fontSize: 16, color: palette.tinta },
   body: { flexGrow: 1, gap: 12, paddingTop: 14, paddingHorizontal: 16 },
   notice: { padding: 12, borderRadius: 14, backgroundColor: palette.azulSuave },
   noticeText: { fontFamily: fonts.semibold, fontSize: 13, lineHeight: 18, color: palette.tinta },

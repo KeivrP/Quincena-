@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -60,13 +61,15 @@ export default function ResendActivation() {
             hitSlop={8}
             style={styles.back}
           >
-            <Text style={styles.backGlyph}>‹</Text>
+            <Ionicons name="chevron-back" size={20} color={palette.blanco} />
           </Pressable>
           <View style={{ gap: 4 }}>
             <Text style={styles.title} accessibilityRole="header">
               Correo de bienvenida
             </Text>
-            <Text style={styles.subtitle}>Te enviamos una contraseña temporal nueva</Text>
+            <Text style={styles.subtitle}>
+              {sent ? 'Revisa tu correo' : 'Pide una contraseña temporal nueva'}
+            </Text>
           </View>
         </LinearGradient>
 
@@ -130,7 +133,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backGlyph: { color: palette.blanco, fontSize: 22, lineHeight: 24, fontFamily: fonts.semibold },
   title: { fontFamily: fonts.extrabold, fontSize: 24, letterSpacing: -0.72, color: palette.blanco },
   subtitle: { fontFamily: fonts.regular, fontSize: 14, color: '#E2E9FF' },
   card: {

@@ -4,6 +4,7 @@ import type { EmployeePayment, Loan, PaymentOption, PaymentOptionKind, PaymentTr
 import type { DoneData } from './PaymentDone';
 import { formatAmount, toBig, type Money } from '../../../lib/money';
 import { MOBILE_PREFIXES, normalizePhone } from '../../../lib/validators';
+import { civil } from '../linea/model';
 
 /**
  * Lógica pura de «Pagar» y «Perfil» (guía Rial §3, §5 y §6): textos de las opciones, montos en Bs,
@@ -177,7 +178,9 @@ export function payErrorView(e: unknown): {
 /** «Crédito de $200 · del 10/11», para decir a qué crédito fue el pago (QA M7). */
 export function loanLabel(loan: Pick<Loan, 'principal_usd' | 'disbursed_at' | 'requested_at'> | undefined): string {
   if (!loan) return 'Crédito';
-  const when = (loan.disbursed_at ?? loan.requested_at ?? '').slice(0, 10);
+  // Fecha de Caracas, igual que en Inicio y Mi línea (con el corte en UTC, un crédito pedido de
+  // noche salía con el día siguiente)
+  const when = civil(loan.disbursed_at ?? loan.requested_at) ?? '';
   const [, m, d] = when.split('-');
   const usd = toBig(loan.principal_usd);
   const full = formatAmount(loan.principal_usd);

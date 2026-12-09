@@ -256,7 +256,12 @@ export function ActivateForm() {
   const [error, setError] = useState<{ msg: string; reason?: string } | null>(null);
 
   const start = async () => {
-    if (!isValidEmail(email)) return setError({ msg: 'Escribe el correo al que te llegó la bienvenida.' });
+    if (!isValidEmail(email))
+      return setError({
+        msg: email.trim()
+          ? 'Ese correo no parece válido. Revísalo.'
+          : 'Escribe el correo al que te llegó la bienvenida.',
+      });
     if (!temporary) return setError({ msg: 'Escribe la contraseña temporal del correo.' });
     setLoading(true);
     setError(null);

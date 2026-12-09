@@ -91,7 +91,11 @@ export default function CreditDetailScreen() {
       setViewing(await file.base64());
       file.delete();
     } catch (e) {
-      setError(messageFor(e));
+      setError(
+        e instanceof ApiError
+          ? messageFor(e)
+          : 'No pudimos abrir el contrato. Revisa tu conexión e inténtalo de nuevo.',
+      );
     } finally {
       setOpening(false);
     }
@@ -211,7 +215,7 @@ export default function CreditDetailScreen() {
                   />
                 ) : null}
                 <Button
-                  title="Abonar otro monto"
+                  title={payAmount ? 'Otro monto' : 'Abonar otro monto'}
                   icon="arrow-up-circle-outline"
                   variant={payAmount ? 'outline' : 'primary'}
                   style={{ flex: 1 }}

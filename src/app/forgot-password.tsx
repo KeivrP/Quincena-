@@ -65,7 +65,14 @@ export default function ForgotPassword() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Recuperar contraseña" subtitle="Te enviaremos un código de 6 dígitos" />
+      <OrangeHeader title="Recuperar contraseña" subtitle={
+          step === 'email'
+            ? 'Te enviaremos un código de 6 dígitos'
+            : step === 'code'
+              ? 'Escribe el código y tu contraseña nueva'
+              : 'Contraseña actualizada'
+        }
+      />
       <Screen edges={[]}>
         <Card>
           {error ? (

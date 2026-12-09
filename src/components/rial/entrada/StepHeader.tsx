@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,7 +34,7 @@ export function StepHeader({ step, onBack }: { step: 1 | 2 | 3; onBack?: () => v
             hitSlop={8}
             style={styles.back}
           >
-            <Text style={styles.backGlyph}>‹</Text>
+            <Ionicons name="chevron-back" size={20} color={palette.blanco} />
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }}>
@@ -81,7 +82,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backGlyph: { color: palette.blanco, fontSize: 22, lineHeight: 24, fontFamily: fonts.semibold },
   title: { color: palette.blanco, fontFamily: fonts.bold, fontSize: 18, letterSpacing: -0.36 },
   sub: { color: '#E2E9FF', fontFamily: fonts.regular, fontSize: 12.5 },
   bars: { flexDirection: 'row', gap: 6 },
