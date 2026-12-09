@@ -16,7 +16,7 @@
       "allowBackup": false,
       "permissions": ["INTERNET"],
       "adaptiveIcon": {
-        "backgroundColor": "#0F3D85",
+        "backgroundColor": "#122F92",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -55,7 +55,7 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#0F3D85"
+          "backgroundColor": "#122F92"
         }
       ],
       "expo-sharing"
