@@ -108,6 +108,9 @@ export default function RequestCredit() {
 
   // Al cambiar el monto, la cotización anterior deja de valer.
   const setAmount = (value: Money) => {
+    // Mismo monto (p. ej. al cerrar el teclado tras escribirlo): la cotización sigue valiendo. Si se
+    // borrara, no se pediría otra, porque solo se cotiza cuando el monto cambia.
+    if (value === amount) return;
     setAmountState(value);
     setQuote(null);
     setQuoteError(null);
