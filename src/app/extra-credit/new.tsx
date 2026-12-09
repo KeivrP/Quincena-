@@ -54,6 +54,9 @@ export default function NewExtraCredit() {
     };
   }, [initial]);
   const inBs = !!rate;
+  // El cupo en bolívares lo manda el servidor; la cuenta local es el respaldo
+  const availableBs = profile?.credit_available_bs ?? (rate && profile ? toBs(availableUsd(profile), rate) : null);
+  const availableShown = availableBs ? formatBs(availableBs) : formatUsd(profile ? availableUsd(profile) : undefined);
   const show = (usd: Money | null | undefined) => (rate ? formatBs(toBs(usd, rate)) : formatUsd(usd));
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -95,7 +98,7 @@ export default function NewExtraCredit() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Pedir extra-crédito" subtitle={`Tu cupo disponible: ${show(available)}`} />
+      <OrangeHeader title="Pedir extra-crédito" subtitle={`Tu cupo disponible: ${availableShown}`} />
       <Screen edges={['bottom']}>
         <Banner
           tone="info"
@@ -128,18 +131,12 @@ export default function NewExtraCredit() {
           {excess && excess.gt(0) ? (
             <>
               <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.sm }} />
-              <Row label="Tu cupo disponible" value={show(available)} />
+              <Row label="Tu cupo disponible" value={availableShown} />
               <Row
                 label="Por encima del cupo"
                 value={
                   // En bolívares se resta lo escrito menos el cupo, sin pasar por dólares (céntimos)
-                  rate
-                    ? formatBs(
-                        toBig(typed)
-                          .minus(toBig(toBs(available, rate)))
-                          .toFixed(2),
-                      )
-                    : show(excess.toFixed(2))
+                  availableBs ? formatBs(toBig(typed).minus(toBig(availableBs)).toFixed(2)) : show(excess.toFixed(2))
                 }
                 strong
               />

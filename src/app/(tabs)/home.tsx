@@ -118,7 +118,8 @@ export default function Home() {
   const firstName = profile?.full_name?.split(' ')[0] ?? '';
   const company = profile?.company_short_name ?? profile?.branding?.display_name ?? profile?.company_legal_name ?? '';
   const avail = availableUsd(profile);
-  const availBs = toBs(avail, rate);
+  // El cupo en bolívares lo manda el servidor (tasa completa); la cuenta local es el respaldo
+  const availBs = profile?.credit_available_bs ?? toBs(avail, rate);
   const usedBs = toBs(profile?.credit_used_usd, rate);
   const limitBs = toBs(profile?.credit_limit_usd, rate);
   const next = nextPayment(cal);
