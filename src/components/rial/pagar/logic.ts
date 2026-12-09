@@ -176,11 +176,16 @@ export function payErrorView(e: unknown): {
 }
 
 /** «Crédito de $200 · del 10/11», para decir a qué crédito fue el pago (QA M7). */
-export function loanLabel(loan: Pick<Loan, 'principal_usd' | 'disbursed_at' | 'requested_at'> | undefined): string {
+export function loanLabel(
+  loan:
+    | (Pick<Loan, 'principal_usd' | 'disbursed_at' | 'requested_at'> &
+        Pick<Partial<Loan>, 'disbursed_on' | 'requested_on'>)
+    | undefined,
+): string {
   if (!loan) return 'Crédito';
   // Fecha de Caracas, igual que en Inicio y Mi línea (con el corte en UTC, un crédito pedido de
   // noche salía con el día siguiente)
-  const when = civil(loan.disbursed_at ?? loan.requested_at) ?? '';
+  const when = loan.disbursed_on ?? civil(loan.disbursed_at) ?? loan.requested_on ?? civil(loan.requested_at) ?? '';
   const [, m, d] = when.split('-');
   const usd = toBig(loan.principal_usd);
   const full = formatAmount(loan.principal_usd);

@@ -462,3 +462,53 @@ describe('correcciones de QA (2026-11-26)', () => {
     expect(future.body.extra.errors[0].loc).toEqual(['query', 'as_of']);
   });
 });
+
+describe('respuesta del backend del 09/12/2026: bolívares exactos, límites en el perfil y contraseña', () => {
+  beforeEach(activate);
+
+  it('cotiza y presta por bolívares exactos: se recibe justo lo pedido', async () => {
+    const q = (await call('POST', '/app/loans/quote', { principal_bs: '771.00' })).body as LoanQuote;
+    expect(q.principal_bs).toBe('771.00');
+    expect(q.principal_usd).toBe('20.03'); // la deuda queda en dólares, al centavo
+    const r = await call('POST', '/app/loans', { principal_bs: '771.00' });
+    expect(r.status).toBe(200);
+    expect(r.body.loan.principal_bs).toBe('771.00');
+  });
+
+  it('exige uno solo de principal_bs o principal_usd', async () => {
+    expect((await call('POST', '/app/loans/quote', {})).status).toBe(422);
+    expect((await call('POST', '/app/loans/quote', { principal_bs: '771.00', principal_usd: '20.00' })).status).toBe(
+      422,
+    );
+  });
+
+  it('el perfil trae los límites y la tasa en bolívares, y el detalle las cuotas en Bs con su día de Caracas', async () => {
+    const p = (await call('GET', '/app/profile')).body;
+    expect(p).toMatchObject({ min_amount_bs: '770.00', usd_to_bs_rate: '38.50', fx_rate_is_stale: false });
+    expect(Number(p.credit_available_bs)).toBeGreaterThan(0);
+    const id = (await call('POST', '/app/loans', { principal_bs: '1000.00' })).body.loan.id;
+    const d = (await call('GET', `/app/loans/${id}`)).body as LoanDetail;
+    expect(d.disbursed_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(d.usd_to_bs_rate).toBe('38.50');
+    expect(d.installments.every((i) => i.total_amount_bs && i.outstanding_bs)).toBe(true);
+  });
+
+  it('sin huella ni PIN (device_confirmation none) pide la contraseña', async () => {
+    const none = { principal_bs: '771.00', device_confirmation: 'none' };
+    const missing = await call('POST', '/app/loans', none);
+    expect(missing.status).toBe(422);
+    expect(JSON.stringify(missing.body)).toContain('current_password_required');
+    const wrong = await call('POST', '/app/loans', { ...none, current_password: 'Mala9999x' });
+    expect(JSON.stringify(wrong.body)).toContain('invalid_current_password');
+    expect((await call('POST', '/app/loans', { ...none, current_password: 'Temporal123' })).status).toBe(200);
+    // Con huella no se pide, y si viene se ignora
+    expect(
+      (await call('POST', '/app/loans', { principal_bs: '771.00', device_confirmation: 'biometric' })).status,
+    ).toBe(200);
+  });
+
+  it('el disponible nunca viene negativo', async () => {
+    const p = (await call('GET', '/app/profile')).body;
+    expect(Number(p.credit_available_usd)).toBeGreaterThanOrEqual(0);
+  });
+});

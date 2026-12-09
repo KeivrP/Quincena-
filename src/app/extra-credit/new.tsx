@@ -74,7 +74,11 @@ export default function NewExtraCredit() {
     if (!check.ok) return setError({ kind: 'other', msg: check.message, retryable: false });
     setSending(true);
     try {
-      const req = await appApi.requestExtraCredit(amount, note.trim() || undefined);
+      // Escrito en bolívares, se pide en bolívares: el servidor guarda ese monto exacto
+      const req = await appApi.requestExtraCredit(
+        inBs ? { requested_amount_bs: typed } : { requested_amount_usd: amount },
+        note.trim() || undefined,
+      );
       router.replace({ pathname: '/extra-credit/[id]', params: { id: req.id, created: '1' } });
     } catch (e) {
       if (e instanceof ApiError && e.reason === 'within_credit_limit') {

@@ -595,9 +595,34 @@ function buildQuote(principal: string) {
   };
 }
 
-type Quote = ReturnType<typeof buildQuote>;
+type Quote = ReturnType<typeof buildQuote> & { principal_bs: string };
 
-function createLoan(q: Quote, opts: { inReview?: boolean } = {}): LoanDetail {
+/** Hay que mandar exactamente uno de `principal_bs` o `principal_usd` (422 si van los dos o ninguno). */
+function principalProblem(body: Record<string, any>) {
+  const hasBs = body.principal_bs != null;
+  const hasUsd = body.principal_usd != null;
+  return hasBs === hasUsd
+    ? fieldProblem('principal_bs', 'value_error', 'Indica el monto en bolívares o en dólares, no los dos.')
+    : null;
+}
+
+/**
+ * Cotiza por bolívares exactos o por dólares. Pidiendo en Bs, la deuda queda en dólares al centavo
+ * (`principal_bs ÷ tasa`) y `principal_bs` vuelve tal cual: es lo que sale por pago móvil.
+ */
+function quoteFor(body: Record<string, any>): Quote {
+  if (body.principal_bs != null) {
+    const usd = new Big(body.principal_bs).div(RATE).round(2).toFixed(2);
+    return { ...buildQuote(usd), principal_bs: new Big(body.principal_bs).toFixed(2) };
+  }
+  const q = buildQuote(body.principal_usd);
+  return { ...q, principal_bs: bsOf(q.principal_usd) };
+}
+
+function createLoan(
+  q: ReturnType<typeof buildQuote> & { principal_bs?: string },
+  opts: { inReview?: boolean } = {},
+): LoanDetail {
   const withGrace = q.principal_usd.endsWith('.31');
   const id = `${state.loans.length + 1}`.padStart(8, '0') + '-0000-0000-0000-000000000000';
   const now = new Date().toISOString();
@@ -642,7 +667,7 @@ function createLoan(q: Quote, opts: { inReview?: boolean } = {}): LoanDetail {
     rate_percent_snapshot: q.amortization_method === 'flat_prorated' ? '8.000' : '2.000',
     payment_frequency_snapshot: 'monthly',
     fx_rate_at_disbursement: opts.inReview ? null : RATE,
-    principal_bs: opts.inReview ? null : new Big(q.principal_usd).times(RATE).toFixed(2),
+    principal_bs: opts.inReview ? null : (q.principal_bs ?? bsOf(q.principal_usd)),
     fx_rate_date: opts.inReview ? null : q.fx_rate_date,
     requested_at: now,
     disbursed_at: opts.inReview ? null : now,
@@ -675,15 +700,22 @@ function resolveExtraCredits() {
     const approved = r.requested_amount_usd.endsWith('.12')
       ? new Big(r.requested_amount_usd).div(2).round(2).toFixed(2)
       : r.requested_amount_usd;
-    const loan = createLoan(buildQuote(approved));
+    // Aprobado completo y pedido en Bs: se desembolsa exactamente lo pedido
+    const exact = approved === r.requested_amount_usd ? (r.requested_amount_bs ?? undefined) : undefined;
+    const loan = createLoan({ ...buildQuote(approved), principal_bs: exact ?? bsOf(approved) });
     r.status = 'approved';
     r.approved_amount_usd = approved;
+    r.approved_amount_bs = loan.principal_bs ?? null;
     r.loan_id = loan.id;
   }
 }
 
 function profile(): Profile {
   const u = used();
+  // Como el servidor real: si la deuda supera el límite, el disponible es cero, nunca negativo
+  const left = new Big(state.limit).minus(u);
+  const availableUsd = left.gt(0) ? left : new Big(0);
+  const today = new Date(Date.now() - 4 * 3_600_000).toISOString().slice(0, 10);
   return {
     full_name: state.fullName,
     national_id: 'V18765432',
@@ -699,7 +731,17 @@ function profile(): Profile {
     installments_count: INSTALLMENTS_COUNT,
     credit_limit_usd: state.limit,
     credit_used_usd: u.toFixed(2),
-    credit_available_usd: new Big(state.limit).minus(u).toFixed(2),
+    credit_available_usd: availableUsd.toFixed(2),
+    min_amount_bs: new Big(PRODUCT.min_amount_usd).times(RATE).round(2, BIG_ROUND_UP).toFixed(2),
+    max_amount_bs: new Big(PRODUCT.max_amount_usd).times(RATE).round(2, 0).toFixed(2),
+    credit_available_bs: availableUsd.times(RATE).round(2, 0).toFixed(2),
+    usd_to_bs_rate: RATE,
+    fx_rate_date: today,
+    fx_rate_source: 'bcv',
+    fx_rate_source_date: today,
+    fx_rate_is_stale: false,
+    fx_rate_age_days: 0,
+    fx_rate_max_staleness_days: 5,
     credit_agreement_signed: state.agreementSigned,
     payout_registered: !!primaryAccount(),
     payment_destination: { bank_code: '0171', phone: '584141234567', national_id: 'J401234567' },
@@ -725,9 +767,33 @@ const PRODUCT = {
   is_active: true,
 };
 
+const caracasDay = (instant: string | null) =>
+  instant ? new Date(Date.parse(instant) - 4 * 3_600_000).toISOString().slice(0, 10) : null;
+
+/** Campos que el servidor calcula al responder: el día de Caracas del crédito. */
+const withDays = <T extends Loan>(l: T): T => ({
+  ...l,
+  requested_on: caracasDay(l.requested_at),
+  disbursed_on: caracasDay(l.disbursed_at),
+});
+
 function toLoan(l: LoanDetail): Loan {
   const { installments: _installments, receipt_download_url: _r, ...loan } = l;
-  return loan;
+  return withDays(loan);
+}
+
+/** Detalle como lo responde el servidor: cada cuota con su total y su saldo en Bs a la tasa de hoy. */
+function toLoanDetail(l: LoanDetail): LoanDetail {
+  return {
+    ...withDays(l),
+    usd_to_bs_rate: RATE,
+    usd_to_bs_rate_date: new Date().toISOString().slice(0, 10),
+    installments: l.installments.map((i) => ({
+      ...i,
+      total_amount_bs: i.status === 'cancelled' ? null : bsOf(i.total_amount_usd),
+      outstanding_bs: i.status === 'cancelled' ? null : bsOf(i.outstanding_usd),
+    })),
+  };
 }
 
 /** Corre fechas de un crédito sembrado: desembolso hace `daysAgo` días y cuotas cada 30 días. */
@@ -984,10 +1050,21 @@ export async function mockRequest(
         registered_at: saved.created_at,
       });
     }
-    case route === 'POST /app/loans/quote':
-      return json(200, buildQuote(body.principal_usd));
+    case route === 'POST /app/loans/quote': {
+      const bad = principalProblem(body);
+      return bad ?? json(200, quoteFor(body));
+    }
     case route === 'POST /app/loans': {
-      const q = buildQuote(body.principal_usd);
+      const bad = principalProblem(body);
+      if (bad) return bad;
+      // Sin huella ni PIN en el teléfono, el servidor exige la contraseña de la cuenta
+      if (body.device_confirmation === 'none') {
+        if (!body.current_password)
+          return fieldProblem('current_password', 'current_password_required', 'Confirma tu contraseña actual.');
+        if (body.current_password !== state.password && body.current_password !== 'Demo1234')
+          return fieldProblem('current_password', 'invalid_current_password', 'La contraseña actual no es correcta.');
+      }
+      const q = quoteFor(body);
       if (state.loans.some((l) => l.status === 'disbursement_failed'))
         return problem(
           409,
@@ -1036,7 +1113,9 @@ export async function mockRequest(
       return json(200, state.loans.map(toLoan));
     case /^GET \/app\/loans\/[^/]+$/.test(route): {
       const l = state.loans.find((x) => x.id === decodeURIComponent(path.split('/').pop()!));
-      return l ? json(200, l) : problem(404, 'Recurso no encontrado', 'El préstamo no existe.', 'not_found');
+      return l
+        ? json(200, toLoanDetail(l))
+        : problem(404, 'Recurso no encontrado', 'El préstamo no existe.', 'not_found');
     }
     case /^POST \/app\/loans\/[^/]+\/payments$/.test(route): {
       const loanId = decodeURIComponent(path.split('/')[3]);
@@ -1412,7 +1491,9 @@ export async function mockRequest(
     }
     case route === 'POST /app/extra-credit-requests': {
       resolveExtraCredits();
-      const amount = new Big(body.requested_amount_usd || '0');
+      // En Bs se guarda el monto exacto pedido; la deuda va en dólares a la tasa del día
+      const askedBs: string | null = body.requested_amount_bs ?? null;
+      const amount = askedBs ? new Big(askedBs).div(RATE).round(2) : new Big(body.requested_amount_usd || '0');
       const available = new Big(state.limit).minus(used());
       if (amount.lte(available))
         return json(
@@ -1452,6 +1533,8 @@ export async function mockRequest(
         employee_full_name: 'María Fernanda Pérez',
         employee_national_id: 'V18765432',
         requested_amount_usd: amount.toFixed(2),
+        requested_amount_bs: askedBs ? new Big(askedBs).toFixed(2) : bsOf(amount),
+        approved_amount_bs: null,
         snapshot_credit_limit_usd: state.limit,
         snapshot_outstanding_principal_usd: used().toFixed(2),
         employee_note: body.note ?? null,

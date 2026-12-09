@@ -50,6 +50,24 @@ export function bsToUsd(bs: number, rate: Money): Money {
   return toBig(String(bs)).div(toBig(rate)).round(2, 1 /* roundHalfUp */).toFixed(2);
 }
 
+/**
+ * Rango de la barra con los límites que el servidor ya manda en bolívares (perfil): el mínimo del
+ * producto y el menor entre el máximo del producto y el cupo. Se llevan a enteros hacia adentro,
+ * así que cualquier valor del rango es válido para el servidor. `null` si falta algún dato (BCV sin
+ * responder o servidor anterior): ahí se usa `bsRange` con la tasa.
+ */
+export function serverBsRange(
+  profile: Pick<Profile, 'min_amount_bs' | 'max_amount_bs' | 'credit_available_bs'> | null | undefined,
+): { min: number; max: number } | null {
+  if (!profile?.min_amount_bs || !profile.max_amount_bs || !profile.credit_available_bs) return null;
+  const top = toBig(profile.max_amount_bs).lt(toBig(profile.credit_available_bs))
+    ? toBig(profile.max_amount_bs)
+    : toBig(profile.credit_available_bs);
+  const min = Number(toBig(profile.min_amount_bs).round(0, 3 /* roundUp */).toFixed(0));
+  const max = Number(top.round(0, 0 /* roundDown */).toFixed(0));
+  return max >= min ? { min, max } : null;
+}
+
 /** Rango de la barra en bolívares enteros: nunca por debajo del mínimo ni por encima del cupo. */
 export function bsRange(minUsd: number, maxUsd: Money, rate: Money): { min: number; max: number } {
   const r = toBig(rate);
@@ -192,7 +210,7 @@ export function creditView(d: LoanDetail): CreditView {
   return {
     id: d.id,
     principalUsd: d.principal_usd,
-    requestedOn: dayMonth(civil(d.disbursed_at) ?? civil(d.requested_at)),
+    requestedOn: dayMonth(d.disbursed_on ?? civil(d.disbursed_at) ?? d.requested_on ?? civil(d.requested_at)),
     chip,
     count: inst.length,
     paidCount: inst.filter((i) => i.status === 'paid').length,

@@ -33,7 +33,13 @@ describe('rutas y cuerpos', () => {
   it.each<[string, () => Promise<unknown>, string, string, unknown]>([
     ['perfil', () => api.appApi.profile(), 'GET', '/app/profile', undefined],
     ['bancos', () => api.appApi.banks(), 'GET', '/app/banks', undefined],
-    ['cotizar', () => api.appApi.quote('200.00'), 'POST', '/app/loans/quote', { principal_usd: '200.00' }],
+    [
+      'cotizar',
+      () => api.appApi.quote({ principal_usd: '200.00' }),
+      'POST',
+      '/app/loans/quote',
+      { principal_usd: '200.00' },
+    ],
     ['préstamos', () => api.appApi.loans(), 'GET', '/app/loans', undefined],
     ['detalle (id escapado)', () => api.appApi.loan('a/b'), 'GET', '/app/loans/a%2Fb', undefined],
     [
@@ -51,13 +57,7 @@ describe('rutas y cuerpos', () => {
       '/app/extra-credit-requests?status=pending',
       undefined,
     ],
-    [
-      'login',
-      () => api.authApi.login('a@b.com', 'x'),
-      'POST',
-      '/auth/login',
-      { email: 'a@b.com', password: 'x' },
-    ],
+    ['login', () => api.authApi.login('a@b.com', 'x'), 'POST', '/auth/login', { email: 'a@b.com', password: 'x' }],
     [
       'confirmar reset',
       () => api.authApi.confirmPasswordReset('a@b.com', '123456', 'Nueva1234'),
@@ -73,9 +73,9 @@ describe('rutas y cuerpos', () => {
 
   it('el extra-crédito no manda `note` vacía', async () => {
     fetchMock.mockResolvedValue(res(201, {}));
-    await api.appApi.requestExtraCredit('900.00');
+    await api.appApi.requestExtraCredit({ requested_amount_usd: '900.00' });
     expect(last().body).toEqual({ requested_amount_usd: '900.00' });
-    await api.appApi.requestExtraCredit('900.00', 'Para la mudanza');
+    await api.appApi.requestExtraCredit({ requested_amount_usd: '900.00' }, 'Para la mudanza');
     expect(last().body).toEqual({ requested_amount_usd: '900.00', note: 'Para la mudanza' });
   });
 
@@ -99,7 +99,7 @@ describe('rutas y cuerpos', () => {
 describe('requestCredit: los 3 desenlaces', () => {
   it('200 → desembolsado', async () => {
     fetchMock.mockResolvedValue(res(200, { loan: { id: 'L1' }, receipt_download_url: 'u', receipt_pdf_sha256: 'h' }));
-    await expect(api.appApi.requestCredit('100.00')).resolves.toEqual({
+    await expect(api.appApi.requestCredit({ principal_usd: '100.00' })).resolves.toEqual({
       status: 'disbursed',
       loan: { id: 'L1' },
       receipt_download_url: 'u',
@@ -108,7 +108,7 @@ describe('requestCredit: los 3 desenlaces', () => {
 
   it('202 → en revisión, con el mensaje del servidor', async () => {
     fetchMock.mockResolvedValue(res(202, { code: 'disbursement_pending_review', detail: 'Lo revisa un admin.' }));
-    await expect(api.appApi.requestCredit('100.13')).resolves.toEqual({
+    await expect(api.appApi.requestCredit({ principal_usd: '100.13' })).resolves.toEqual({
       status: 'in_review',
       message: 'Lo revisa un admin.',
     });
@@ -116,15 +116,33 @@ describe('requestCredit: los 3 desenlaces', () => {
 
   it('502 → lanza disbursement_failed', async () => {
     fetchMock.mockResolvedValue(res(502, { code: 'disbursement_failed', detail: 'El banco rechazó.' }));
-    await expect(api.appApi.requestCredit('100.14')).rejects.toMatchObject({ reason: 'disbursement_failed' });
+    await expect(api.appApi.requestCredit({ principal_usd: '100.14' })).rejects.toMatchObject({
+      reason: 'disbursement_failed',
+    });
+  });
+
+  it('pide en bolívares exactos y avisa que el teléfono no confirmó, con la contraseña', async () => {
+    fetchMock.mockResolvedValue(res(200, { loan: {}, receipt_download_url: 'u' }));
+    await api.appApi.requestCredit({ principal_bs: '771.00' }, undefined, {
+      device_confirmation: 'none',
+      current_password: 'Clave2580',
+    });
+    expect(last().body).toEqual({
+      principal_bs: '771.00',
+      device_confirmation: 'none',
+      current_password: 'Clave2580',
+    });
   });
 
   it('manda la confirmación de tasa cuando se pide', async () => {
     fetchMock.mockResolvedValue(res(200, { loan: {}, receipt_download_url: 'u' }));
-    await api.appApi.requestCredit('100.00', {
-      accepted_fx_rate_source_date: '2026-11-10',
-      accepted_usd_to_bs_rate: '38.50',
-    });
+    await api.appApi.requestCredit(
+      { principal_usd: '100.00' },
+      {
+        accepted_fx_rate_source_date: '2026-11-10',
+        accepted_usd_to_bs_rate: '38.50',
+      },
+    );
     expect(last().body).toEqual({
       principal_usd: '100.00',
       accepted_fx_rate_source_date: '2026-11-10',
@@ -134,13 +152,13 @@ describe('requestCredit: los 3 desenlaces', () => {
 
   it('si se cae la red al pedir, reintentar NO duplica el crédito (misma key)', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
-    await expect(api.appApi.requestCredit('100.00')).rejects.toMatchObject({ status: 0 });
+    await expect(api.appApi.requestCredit({ principal_usd: '100.00' })).rejects.toMatchObject({ status: 0 });
     const first = last().key;
     fetchMock.mockResolvedValue(res(200, { loan: { id: 'L1' }, receipt_download_url: 'u' }));
-    await api.appApi.requestCredit('100.00');
+    await api.appApi.requestCredit({ principal_usd: '100.00' });
     expect(last().key).toBe(first);
     // y después de un éxito, un crédito nuevo lleva key nueva
-    await api.appApi.requestCredit('100.00');
+    await api.appApi.requestCredit({ principal_usd: '100.00' });
     expect(last().key).not.toBe(first);
   });
 });

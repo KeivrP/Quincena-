@@ -287,3 +287,24 @@ describe('availableUsd: el disponible nunca se muestra negativo', () => {
     expect(availableUsd(null)).toBe('0.00');
   });
 });
+
+describe('serverBsRange: el rango con los límites que manda el servidor', () => {
+  const { serverBsRange } = jest.requireActual('../model') as typeof import('../model');
+
+  it('usa el mínimo del producto y el menor entre el máximo y el cupo, en enteros hacia adentro', () => {
+    expect(
+      serverBsRange({ min_amount_bs: '722.40', max_amount_bs: '18060.00', credit_available_bs: '12570.33' }),
+    ).toEqual({ min: 723, max: 12570 });
+    expect(
+      serverBsRange({ min_amount_bs: '770.00', max_amount_bs: '5000.00', credit_available_bs: '13398.00' }),
+    ).toEqual({ min: 770, max: 5000 });
+  });
+
+  it('sin algún dato (BCV sin responder) o sin cupo para el mínimo, no hay rango del servidor', () => {
+    expect(serverBsRange({ min_amount_bs: null, max_amount_bs: null, credit_available_bs: null })).toBeNull();
+    expect(
+      serverBsRange({ min_amount_bs: '770.00', max_amount_bs: '5000.00', credit_available_bs: '300.00' }),
+    ).toBeNull();
+    expect(serverBsRange(null)).toBeNull();
+  });
+});

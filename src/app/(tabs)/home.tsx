@@ -114,7 +114,7 @@ export default function Home() {
     setRevealed(true);
   };
 
-  const rate = cal?.usd_to_bs_rate ?? null;
+  const rate = cal?.usd_to_bs_rate ?? profile?.usd_to_bs_rate ?? null;
   const firstName = profile?.full_name?.split(' ')[0] ?? '';
   const company = profile?.company_short_name ?? profile?.branding?.display_name ?? profile?.company_legal_name ?? '';
   const avail = availableUsd(profile);

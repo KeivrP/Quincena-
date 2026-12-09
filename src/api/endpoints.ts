@@ -20,6 +20,8 @@ import type {
   LoanApplicationResult,
   Loan,
   LoanDetail,
+  LoanConfirmation,
+  LoanPrincipal,
   LoanQuote,
   LoanRequestOutcome,
   Movements,
@@ -138,7 +140,8 @@ export const appApi = {
   /** Cero o un producto: el asignado AL TRABAJADOR (guía §7.1). Opcional: el perfil ya lo trae. */
   creditProducts: () => request<CreditProduct[]>('/app/credit-products'),
 
-  quote: (principal_usd: string) => request<LoanQuote>('/app/loans/quote', { method: 'POST', body: { principal_usd } }),
+  /** Cotiza por bolívares exactos (`principal_bs`) o por dólares; el servidor acepta uno de los dos. */
+  quote: (principal: LoanPrincipal) => request<LoanQuote>('/app/loans/quote', { method: 'POST', body: principal }),
 
   /**
    * Pide el crédito: desembolsa en línea (guía §7.3 y §7.4). Desenlaces:
@@ -151,10 +154,13 @@ export const appApi = {
    * `409 fx_rate_changed` en vez de desembolsar a una tasa que el usuario no vio.
    */
   requestCredit: async (
-    principal_usd: string,
+    principal: LoanPrincipal,
     fx?: { accepted_fx_rate_source_date: string; accepted_usd_to_bs_rate: string },
+    confirmation?: LoanConfirmation,
   ): Promise<LoanRequestOutcome> => {
-    const body = { principal_usd, ...fx };
+    // Un error de contraseña no consume la clave de idempotencia (el servidor lo garantiza), y
+    // `withIdempotency` saca una clave nueva tras cualquier error con cuerpo: las dos cosas calzan.
+    const body = { ...principal, ...fx, ...confirmation };
     try {
       const ok = await withIdempotency('credit-request', body, (key) =>
         request<LoanApplicationResult>('/app/loans', {
@@ -273,8 +279,8 @@ export const appApi = {
   // ---------- Extra-crédito: un monto por encima del cupo, que aprueba RRHH ----------
 
   /** Solo puede haber una `pending` a la vez (409 `extra_credit_request_pending`). */
-  requestExtraCredit: (requested_amount_usd: string, note?: string) => {
-    const body = { requested_amount_usd, ...(note ? { note } : {}) };
+  requestExtraCredit: (amount: { requested_amount_bs: string } | { requested_amount_usd: string }, note?: string) => {
+    const body = { ...amount, ...(note ? { note } : {}) };
     return withIdempotency('extra-credit-request', body, (key) =>
       request<ExtraCreditRequest>('/app/extra-credit-requests', { method: 'POST', body, idempotencyKey: key }),
     );

@@ -55,6 +55,22 @@ export interface Profile {
   credit_limit_usd: Money;
   credit_used_usd: Money;
   credit_available_usd: Money;
+  /**
+   * Límites ya en bolívares (respuesta del backend del 09/12/2026): el mínimo redondeado hacia
+   * arriba y el máximo y el cupo hacia abajo, así que pedir exactamente uno de ellos nunca da
+   * «fuera de rango». `null` si el BCV no respondió (o, mínimo y máximo, si no hay producto).
+   */
+  min_amount_bs?: Money | null;
+  max_amount_bs?: Money | null;
+  credit_available_bs?: Money | null;
+  /** Tasa BCV de hoy, PARA MOSTRAR (2 decimales). El servidor convierte con la tasa completa. */
+  usd_to_bs_rate?: Money | null;
+  fx_rate_date?: string | null;
+  fx_rate_source?: string | null;
+  fx_rate_source_date?: string | null;
+  fx_rate_is_stale?: boolean | null;
+  fx_rate_age_days?: number | null;
+  fx_rate_max_staleness_days?: number | null;
   credit_agreement_signed: boolean;
   payout_registered: boolean;
   /**
@@ -142,6 +158,16 @@ export interface LoanFee {
 
 // Los campos del desglose (tandas 2026-11-07 y 2026-11-08) se marcan opcionales mientras el
 // servidor de pruebas no los tenga desplegados: la UI cae al total combinado si faltan.
+/** Monto de un crédito: en bolívares (lo que elige el trabajador) o en dólares; nunca los dos. */
+export type LoanPrincipal = { principal_bs: Money } | { principal_usd: Money };
+
+/**
+ * Cómo confirmó el teléfono la solicitud. Sin huella ni PIN (`none`) el servidor exige la
+ * contraseña de la cuenta; con `biometric` o sin el campo, no.
+ */
+export type LoanConfirmation =
+  { device_confirmation: 'biometric' } | { device_confirmation: 'none'; current_password: string };
+
 export interface LoanQuoteInstallment {
   sequence_number: number;
   due_date: string;
@@ -158,6 +184,8 @@ export interface LoanQuoteInstallment {
 
 export interface LoanQuote {
   principal_usd: Money;
+  /** Lo que recibirá en Bs. Si se cotizó con `principal_bs`, es exactamente lo pedido. */
+  principal_bs?: Money | null;
   installments_count: number;
   total_payable_usd: Money;
   /** = total_interest_usd + total_fees_usd. */
@@ -210,6 +238,9 @@ export interface LoanInstallment {
   mora_grace_ends_on?: string | null;
   /** La cuota ya venció pero todavía no genera mora. */
   in_mora_grace_period?: boolean;
+  /** Total y saldo de la cuota a la tasa de hoy (misma regla que el calendario). `null` sin tasa. */
+  total_amount_bs?: Money | null;
+  outstanding_bs?: Money | null;
 }
 
 export interface Loan {
@@ -229,6 +260,9 @@ export interface Loan {
   fx_rate_date: string | null;
   requested_at: string;
   disbursed_at: string | null;
+  /** Día de Caracas (`AAAA-MM-DD`) en que se pidió y se desembolsó: para «Crédito del DD/MM». */
+  requested_on?: string | null;
+  disbursed_on?: string | null;
   paid_off_at: string | null;
   created_at: string;
   /** `charge_model_snapshot` es ambiguo entre french/german; este es el que manda. */
@@ -243,6 +277,9 @@ export interface Loan {
 /** `GET /app/loans/{id}`: además trae el cronograma, las comisiones y el comprobante. */
 export interface LoanDetail extends Loan {
   installments: LoanInstallment[];
+  /** Tasa de hoy con la que vienen los montos en Bs de las cuotas. */
+  usd_to_bs_rate?: Money | null;
+  usd_to_bs_rate_date?: string | null;
   /** `null` mientras el préstamo esté en revisión. */
   receipt_download_url: string | null;
   fees?: LoanFee[];
@@ -295,6 +332,9 @@ export interface ExtraCreditRequest {
   employee_full_name?: string | null;
   employee_national_id?: string | null;
   requested_amount_usd: Money;
+  /** Lo pedido en Bs (exacto si se pidió en Bs) y lo que de verdad se desembolsó (`null` sin desembolso). */
+  requested_amount_bs?: Money | null;
+  approved_amount_bs?: Money | null;
   /** Cupo y deuda del trabajador al momento de pedir. */
   snapshot_credit_limit_usd: Money;
   snapshot_outstanding_principal_usd: Money;

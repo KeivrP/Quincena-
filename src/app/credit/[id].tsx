@@ -158,7 +158,9 @@ export default function CreditDetailScreen() {
   };
 
   /** Dólares del crédito en bolívares a la tasa de hoy; sin tasa todavía, en dólares. */
-  const money = (usd: Money | null | undefined) => (rate ? formatBs(toBs(usd, rate)) : formatUsd(usd));
+  // La tasa del propio detalle manda; la del calendario queda de respaldo (servidor anterior).
+  const shownRate = credit?.usd_to_bs_rate ?? rate;
+  const money = (usd: Money | null | undefined) => (shownRate ? formatBs(toBs(usd, shownRate)) : formatUsd(usd));
   const owedUsd = credit ? (inReview ? credit.principal_usd : outstanding) : '0.00';
 
   return (
@@ -207,7 +209,7 @@ export default function CreditDetailScreen() {
               <Text style={styles.owedAmount} numberOfLines={1} adjustsFontSizeToFit>
                 {money(owedUsd)}
               </Text>
-              {rate ? <Text style={styles.owedNote}>≈ {formatUsd(owedUsd)} · tasa BCV de hoy</Text> : null}
+              {shownRate ? <Text style={styles.owedNote}>≈ {formatUsd(owedUsd)} · tasa BCV de hoy</Text> : null}
               {canPay ? (
                 // C4: «Pagar cuota» lleva la próxima cuota (más las vencidas); «Pagar otro monto» lo
                 // pide. El backend aplica cualquier monto: mora → interés → capital.
@@ -343,7 +345,14 @@ export default function CreditDetailScreen() {
                       </View>
                       <View style={{ alignItems: 'flex-end' }}>
                         <Text style={styles.instAmount}>
-                          {money(owed && !inReview ? s.outstanding_usd : s.total_amount_usd)}
+                          {/* Los bolívares de la cuota los calcula el servidor (tasa completa): no se recalculan */}
+                          {owed && !inReview
+                            ? s.outstanding_bs
+                              ? formatBs(s.outstanding_bs)
+                              : money(s.outstanding_usd)
+                            : s.total_amount_bs
+                              ? formatBs(s.total_amount_bs)
+                              : money(s.total_amount_usd)}
                         </Text>
                         <Text style={[styles.small, { color: tint }]}>
                           {owed && !inReview && s.status !== 'scheduled' ? 'Debes' : label}

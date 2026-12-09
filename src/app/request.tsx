@@ -3,7 +3,6 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Keyboard,
   Modal,
   Pressable,
@@ -16,12 +15,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, messageFor } from '../api/errors';
 import { appApi } from '../api/endpoints';
-import type { LoanQuote } from '../api/types';
+import type { LoanConfirmation, LoanPrincipal, LoanQuote } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { Chips, confirmHaptic } from '../components/rial';
 import { AmountSlider } from '../components/rial/linea/AmountSlider';
-import { AMOUNT_STEP, bsRange, bsToUsd, lineAccess, shortDate, toBs } from '../components/rial/linea/model';
+import {
+  AMOUNT_STEP,
+  bsRange,
+  bsToUsd,
+  lineAccess,
+  serverBsRange,
+  shortDate,
+  toBs,
+} from '../components/rial/linea/model';
 import { BackButton, PillButton, RialMark, SummaryRow } from '../components/rial/linea/parts';
+import { PasswordSheet } from '../components/rial/perfil/PasswordSheet';
 import { Banner } from '../components/ui';
 import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
 import { scheduleShape, shapeHint } from '../lib/schedule';
@@ -39,20 +47,6 @@ const STEP = AMOUNT_STEP;
 const SHORTCUTS = [25, 50, 100];
 /** Atajos en bolívares redondos, que es como se piensa el monto. */
 const SHORTCUTS_BS = [1000, 2000, 5000];
-
-/** Pregunta de sí o no con el diálogo del sistema. */
-const ask = (title: string, message: string, yes: string) =>
-  new Promise<boolean>((resolve) =>
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
-        { text: yes, onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    ),
-  );
 
 /** 13398 → «13.398» */
 const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -83,11 +77,17 @@ export default function RequestCredit() {
   const maxNumber = Number(maxAmount);
   const canRequest = access.canRequest;
 
+  // Con los límites en bolívares del perfil, el servidor acepta el monto exacto en bolívares
+  // (`principal_bs`) y el trabajador recibe justo eso. Sin ellos (BCV caído o servidor anterior) se
+  // pide en dólares, como antes.
+  const serverRange = useMemo(() => serverBsRange(profile), [profile]);
+  const exactBs = !!serverRange;
+
   const [amount, setAmountState] = useState<Money>(() =>
     toBig(maxAmount).gte(50) ? '50.00' : toBig(maxAmount).toFixed(2),
   );
   const [quote, setQuote] = useState<LoanQuote | null>(null);
-  const [rate, setRate] = useState<Money | null>(null);
+  const [rate, setRate] = useState<Money | null>(() => profile?.usd_to_bs_rate ?? null);
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -101,22 +101,38 @@ export default function RequestCredit() {
   const [sliding, setSliding] = useState(false);
   // El trabajador elige en BOLÍVARES ENTEROS (de 1 en 1); `amount` es su equivalente en dólares,
   // que es lo que recibe el servidor. null = el monto vino de un atajo o todavía no hay tasa.
-  const [bsChoice, setBsChoice] = useState<number | null>(null);
+  const [bsChoice, setBsChoice] = useState<number | null>(() =>
+    // Se arranca en Bs. 2.000 (o el límite más cercano) cuando ya se conoce el rango
+    serverRange ? Math.min(serverRange.max, Math.max(serverRange.min, 2000)) : null,
+  );
+  // Sin huella ni PIN en el teléfono, el servidor pide la contraseña para dar el crédito
+  const [askPassword, setAskPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   // Texto del monto mientras se escribe a mano; null cuando el campo no tiene el foco.
   const [typing, setTyping] = useState<string | null>(null);
   const amountInput = useRef<ComponentRef<typeof TextInput>>(null);
 
+  /** Lo que se le pide al servidor: bolívares exactos si los acepta; si no, dólares. */
+  const principal = useMemo<LoanPrincipal>(
+    () => (exactBs && bsChoice !== null ? { principal_bs: bsChoice.toFixed(2) } : { principal_usd: amount }),
+    [exactBs, bsChoice, amount],
+  );
+  const principalKey = 'principal_bs' in principal ? `bs:${principal.principal_bs}` : `usd:${principal.principal_usd}`;
+
   // Al cambiar el monto, la cotización anterior deja de valer.
-  const setAmount = (value: Money) => {
+  const applyAmount = (bs: number | null, usd: Money) => {
+    const nextKey = exactBs && bs !== null ? `bs:${bs.toFixed(2)}` : `usd:${usd}`;
+    setBsChoice(bs);
+    setAmountState(usd);
     // Mismo monto (p. ej. al cerrar el teclado tras escribirlo): la cotización sigue valiendo. Si se
     // borrara, no se pediría otra, porque solo se cotiza cuando el monto cambia.
-    if (value === amount) return;
-    setAmountState(value);
+    if (nextKey === principalKey) return;
     setQuote(null);
     setQuoteError(null);
     setSendError(null);
     setAcceptedStaleRate(false);
   };
+  const setAmount = (value: Money) => applyAmount(null, value);
 
   // Cuenta de destino: la principal (los desembolsos nuevos van ahí).
   useEffect(() => {
@@ -140,7 +156,7 @@ export default function RequestCredit() {
     const t = setTimeout(async () => {
       setQuoting(true);
       try {
-        const q = await appApi.quote(amount);
+        const q = await appApi.quote(principal);
         if (id === seq.current) {
           setQuote(q);
           setRate(q.usd_to_bs_rate);
@@ -158,10 +174,15 @@ export default function RequestCredit() {
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [amount, canRequest]);
+  }, [principal, canRequest]);
 
+  // Dólares para la línea «≈ $»: los de la cotización; mientras llega, la cuenta local
+  const shownUsd = quote?.principal_usd ?? amount;
   const amountBs = toBs(amount, rate);
-  const range = useMemo(() => (rate ? bsRange(minAmount, maxAmount, rate) : null), [rate, minAmount, maxAmount]);
+  const range = useMemo(
+    () => serverRange ?? (rate ? bsRange(minAmount, maxAmount, rate) : null),
+    [serverRange, rate, minAmount, maxAmount],
+  );
   /** Bolívares que muestra la pantalla: los elegidos o, si vino de un atajo, los que da la tasa. */
   const shownBs = bsChoice ?? (amountBs ? Math.round(Number(amountBs)) : null);
 
@@ -169,22 +190,20 @@ export default function RequestCredit() {
   const chooseBs = (bs: number) => {
     if (!rate || !range) return;
     const clamped = Math.min(range.max, Math.max(range.min, Math.round(bs)));
-    // En el tope se pide el cupo exacto en dólares, no su redondeo
-    if (clamped >= range.max) {
-      setBsChoice(null);
-      setAmount(toBig(maxAmount).toFixed(2));
-      return;
-    }
+    // Pidiendo en dólares, en el tope va el cupo exacto en dólares y no su redondeo. Pidiendo en
+    // bolívares no hace falta: el tope del servidor ya es un monto válido.
+    if (!exactBs && clamped >= range.max) return setAmount(toBig(maxAmount).toFixed(2));
     const usd = toBig(bsToUsd(clamped, rate));
-    setBsChoice(clamped);
-    setAmount(
+    applyAmount(
+      clamped,
       (usd.lt(minAmount) ? toBig(String(minAmount)) : usd.gt(toBig(maxAmount)) ? toBig(maxAmount) : usd).toFixed(2),
     );
   };
   /** Los atajos fijan el monto en dólares: se muestra el bolívar que resulte. */
   const pickShortcut = (key: string) => {
     if (key.startsWith('bs:')) return chooseBs(Number(key.slice(3)));
-    setBsChoice(null);
+    // «Máx»: en bolívares es el tope del rango
+    if (exactBs && range && key === maxAmount) return chooseBs(range.max);
     setAmount(key);
   };
   const onTypeAmount = (text: string) => {
@@ -207,6 +226,8 @@ export default function RequestCredit() {
   const shape = quote?.installments.length ? scheduleShape(quote.installments) : null;
   const first = quote?.installments[0] ?? null;
   const qRate = quote?.usd_to_bs_rate ?? null;
+  // Lo que va a llegar, tal como lo manda el servidor (no se recalcula en el teléfono)
+  const receiveBs = quote ? formatBs(quote.principal_bs ?? toBs(quote.principal_usd, qRate)) : '';
 
   const submit = async () => {
     if (!quote || quote.would_be_rejected) return;
@@ -216,28 +237,37 @@ export default function RequestCredit() {
     }
     setSendError(null);
     setConfirming(true);
-    const receive = formatBs(toBs(quote.principal_usd, qRate));
-    // Sin huella ni PIN en el teléfono no hay nada que confirme: se pregunta antes de pedir dinero,
-    // para que un toque suelto no saque un crédito.
-    if (!(await canUseDeviceLock())) {
-      const total = formatBs(quote.total_payable_bs);
-      if (!(await ask(`¿Recibir ${receive}?`, `Pagarás ${total} en total.`, 'Recibir'))) {
-        setConfirming(false);
-        return;
-      }
-    }
-    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${receive}`);
+    // Sin root siempre; con huella o PIN, además los pide
+    const check = await confirmSensitiveAction(`Confirma que quieres recibir ${receiveBs}`);
+    const hasLock = await canUseDeviceLock();
     setConfirming(false);
     if (!check.ok) return setSendError({ msg: check.message, retryable: false });
+    // Sin huella ni PIN el teléfono no confirmó nada: el servidor exige la contraseña de la cuenta
+    // (`device_confirmation: "none"`), así que se pide aquí antes de enviar.
+    if (!hasLock) {
+      setPasswordError(null);
+      setAskPassword(true);
+      return;
+    }
+    await send({ device_confirmation: 'biometric' });
+  };
+
+  const send = async (confirmation: LoanConfirmation) => {
+    if (!quote) return;
     confirmHaptic();
     setSending(true);
     try {
       // Siempre la tasa que el trabajador vio, tal cual (§7.3): si cambió, el servidor responde
       // 409 fx_rate_changed en vez de desembolsar a otra tasa.
-      const res = await appApi.requestCredit(amount, {
-        accepted_fx_rate_source_date: quote.fx_rate_source_date ?? quote.fx_rate_date,
-        accepted_usd_to_bs_rate: quote.usd_to_bs_rate,
-      });
+      const res = await appApi.requestCredit(
+        principal,
+        {
+          accepted_fx_rate_source_date: quote.fx_rate_source_date ?? quote.fx_rate_date,
+          accepted_usd_to_bs_rate: quote.usd_to_bs_rate,
+        },
+        confirmation,
+      );
+      setAskPassword(false);
       if (res.status === 'disbursed') {
         router.replace({
           pathname: '/result',
@@ -260,6 +290,19 @@ export default function RequestCredit() {
       }
     } catch (e) {
       if (e instanceof ApiError) {
+        // Contraseña que falta o no es correcta: se queda en la hoja, con el error en el campo
+        const pw = e.fieldError('current_password');
+        if (pw || e.code === 'loan_password_confirm_limited') {
+          setPasswordError(
+            pw
+              ? pw.type === 'invalid_current_password'
+                ? 'La contraseña no es correcta.'
+                : 'Escribe tu contraseña.'
+              : messageFor(e),
+          );
+          return;
+        }
+        setAskPassword(false);
         const reason = e.reason;
         if (reason === 'disbursement_failed') {
           router.replace({ pathname: '/result', params: { status: 'rejected', message: messageFor(e) } });
@@ -283,11 +326,12 @@ export default function RequestCredit() {
                 : 'La tasa del día no está disponible y se usaría una de respaldo. Revísala y acéptala para seguir.',
             retryable: false,
           });
-          setBsChoice(null);
+          // Pidiendo en dólares, los bolívares elegidos ya no corresponden a la tasa nueva
+          if (!exactBs) setBsChoice(null);
           // Se vuelve a cotizar con el mismo monto para mostrar la tasa nueva.
           seq.current += 1;
           appApi
-            .quote(amount)
+            .quote(principal)
             .then((q) => {
               setQuote(q);
               setRate(q.usd_to_bs_rate);
@@ -296,6 +340,7 @@ export default function RequestCredit() {
           return;
         }
       }
+      setAskPassword(false);
       setSendError({ msg: messageFor(e), retryable: e instanceof ApiError && e.retryable });
     } finally {
       setSending(false);
@@ -319,7 +364,7 @@ export default function RequestCredit() {
       : []),
   ];
 
-  const receiveLabel = quote ? `Recibir ${formatBs(toBs(quote.principal_usd, qRate))}` : 'Recibir';
+  const receiveLabel = quote ? `Recibir ${receiveBs}` : 'Recibir';
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: palette.fondo }}>
@@ -406,7 +451,7 @@ export default function RequestCredit() {
                 {amountBs
                   ? typing !== null && range && (Number(typing) < range.min || Number(typing) > range.max)
                     ? `Entre ${formatBs(String(range.min))} y ${formatBs(String(range.max))}`
-                    : `≈ ${formatUsd(amount)} · tasa BCV de hoy`
+                    : `≈ ${formatUsd(shownUsd)} · tasa BCV de hoy`
                   : 'Calculando en bolívares…'}
               </Text>
             </View>
@@ -545,7 +590,21 @@ export default function RequestCredit() {
         )}
       </ScrollView>
 
-      <Modal visible={sending} transparent animationType="fade">
+      <PasswordSheet
+        visible={askPassword}
+        onClose={() => setAskPassword(false)}
+        title={`¿Recibir ${receiveBs}?`}
+        description={
+          quote
+            ? `Pagarás ${formatBs(quote.total_payable_bs)} en total. Como este teléfono no tiene huella ni PIN, confirma con tu contraseña.`
+            : undefined
+        }
+        confirmLabel={`Recibir ${receiveBs}`}
+        onConfirm={(password) => void send({ device_confirmation: 'none', current_password: password })}
+        busy={sending ? 'confirm' : null}
+        error={passwordError}
+      />
+      <Modal visible={sending && !askPassword} transparent animationType="fade">
         <View style={styles.overlay}>
           <View style={styles.overlayCard}>
             <ActivityIndicator color={palette.azul} size="large" />

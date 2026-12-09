@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import type { ExtraCreditRequest, ExtraCreditStatus } from '../api/types';
-import { formatUsd, toBig, type Money } from '../lib/money';
+import { formatBs, formatUsd, toBig, type Money } from '../lib/money';
 import { formatInstantDate } from '../lib/validators';
 import { colors, radius, shadow, space } from '../theme';
 import { Pill, T } from './ui';
@@ -37,10 +37,11 @@ export function ExtraCreditCard({
   /** Cómo escribir un monto en dólares: la lista lo pasa a bolívares con la tasa de hoy. */
   show?: (usd: Money | null | undefined) => string;
 }) {
+  const requested = r.requested_amount_bs ? formatBs(r.requested_amount_bs) : show(r.requested_amount_usd);
   const subtitle =
     r.status === 'approved' && r.approved_amount_usd
       ? approvedForLess(r)
-        ? `Aprobado por ${show(r.approved_amount_usd)}`
+        ? `Aprobado por ${r.approved_amount_bs ? formatBs(r.approved_amount_bs) : show(r.approved_amount_usd)}`
         : 'Aprobado completo'
       : r.status === 'pending'
         ? 'RRHH la está revisando'
@@ -50,7 +51,7 @@ export function ExtraCreditCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Extra-crédito de ${show(r.requested_amount_usd)}`}
+      accessibilityLabel={`Extra-crédito de ${requested}`}
       onPress={() => router.push({ pathname: '/extra-credit/[id]', params: { id: r.id } })}
       style={({ pressed }) => ({
         flexDirection: 'row',
@@ -76,7 +77,7 @@ export function ExtraCreditCard({
         <Ionicons name="trending-up" size={20} color={colors.primary} />
       </View>
       <View style={{ flex: 1, marginLeft: space.sm }}>
-        <T variant="h3">{show(r.requested_amount_usd)}</T>
+        <T variant="h3">{requested}</T>
         <T variant="caption" color={colors.textMuted}>
           {subtitle} · {formatInstantDate(r.created_at)}
         </T>

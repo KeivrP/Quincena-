@@ -6,7 +6,7 @@ import { appApi } from '../../api/endpoints';
 import type { ExtraCreditRequest } from '../../api/types';
 import { approvedForLess, extraCreditPill } from '../../components/ExtraCreditCard';
 import { Banner, Button, Card, OrangeHeader, Row, Screen, T } from '../../components/ui';
-import { toBig } from '../../lib/money';
+import { formatBs, toBig } from '../../lib/money';
 import { useBsRate } from '../../lib/useBsRate';
 import { formatInstantDate } from '../../lib/validators';
 import { colors, space } from '../../theme';
@@ -15,6 +15,10 @@ export default function ExtraCreditDetail() {
   const { id, created } = useLocalSearchParams<{ id: string; created?: string }>();
   const [req, setReq] = useState<ExtraCreditRequest | null>(null);
   const { show } = useBsRate();
+  // Lo pedido y lo recibido en bolívares los manda el servidor (exactos); la conversión local es
+  // solo el respaldo si no vienen.
+  const requestedBs = req?.requested_amount_bs ? formatBs(req.requested_amount_bs) : show(req?.requested_amount_usd);
+  const approvedBs = req?.approved_amount_bs ? formatBs(req.approved_amount_bs) : show(req?.approved_amount_usd);
   const [error, setError] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -85,7 +89,7 @@ export default function ExtraCreditDetail() {
                 </T>
                 {extraCreditPill(req.status)}
               </View>
-              <T variant="amount">{show(req.requested_amount_usd)}</T>
+              <T variant="amount">{requestedBs}</T>
               <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.sm }} />
               <Row label="Tu cupo al pedirlo" value={show(req.snapshot_credit_limit_usd)} />
               <Row label="Deuda al pedirlo" value={show(req.snapshot_outstanding_principal_usd)} />
@@ -108,8 +112,8 @@ export default function ExtraCreditDetail() {
                   title={approvedForLess(req) ? 'Aprobado por un monto menor' : '¡Aprobado!'}
                   message={
                     approvedForLess(req)
-                      ? `RRHH aprobó ${show(req.approved_amount_usd)} de los ${show(req.requested_amount_usd)} que pediste. El dinero se envió a tu pago móvil.`
-                      : `Te enviamos ${show(req.approved_amount_usd)} a tu pago móvil.`
+                      ? `RRHH aprobó ${approvedBs} de los ${requestedBs} que pediste. El dinero se envió a tu pago móvil.`
+                      : `Te enviamos ${approvedBs} a tu pago móvil.`
                   }
                 />
                 {req.loan_id ? (
