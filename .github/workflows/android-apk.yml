@@ -14,6 +14,10 @@ on:
         description: 'Permitir capturas de pantalla (APK de pruebas; desmarcar para uno de usuarios)'
         type: boolean
         default: true
+      emulador:
+        description: 'Incluir x86_64 para que abra en el emulador de Android (APK más pesado)'
+        type: boolean
+        default: false
   push:
     branches: ['claude/**', 'feat/**']
 
@@ -26,6 +30,9 @@ jobs:
       EXPO_PUBLIC_API_BASE_URL: https://developer.dis-global.com/creditos/api/v1
       # Estos APK son de pruebas (firmados con la llave debug): se permiten capturas para reportar
       # fallas. En un push siempre; a mano, según la casilla. Un release real NO debe llevarla.
+      # El emulador de la PC es x86_64: sin esa arquitectura la app se cierra al abrir
+      # («couldn't find DSO to load: libreactnative.so»). Los teléfonos no la necesitan.
+      APK_ABIS: ${{ (github.event_name == 'workflow_dispatch' && inputs.emulador) && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a,armeabi-v7a' }}
       EXPO_PUBLIC_ALLOW_SCREENSHOTS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.capturas) && '0' || '1' }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +60,7 @@ jobs:
 
       - name: Compilar APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures="$APK_ABIS"
 
       - name: Renombrar
         run: |
