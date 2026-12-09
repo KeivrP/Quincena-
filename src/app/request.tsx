@@ -308,7 +308,7 @@ export default function RequestCredit() {
         }))
       : SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
           key: v.toFixed(2),
-          label: `${v}`,
+          label: `$${v}`,
           accessibilityLabel: formatUsd(v.toFixed(2)),
         }))),
     ...(maxNumber >= minAmount
@@ -356,23 +356,31 @@ export default function RequestCredit() {
                   >
                     <Ionicons name="remove" size={20} color={palette.tinta} />
                   </Pressable>
-                  <View style={styles.amountField}>
-                    <Text style={[styles.amount, styles.amountInRow]}>Bs.</Text>
+                  {/* El número se dibuja como texto (así mide lo que mide) y el campo real va encima,
+                      invisible: toca el monto y escribe. */}
+                  <View style={[styles.amountField, typing !== null && styles.amountFieldOn]}>
+                    <Text
+                      style={[styles.amount, styles.amountInRow, typing === '' && { color: palette.lineaCampo }]}
+                      numberOfLines={1}
+                    >
+                      Bs. {groupThousands(typing || String(shownBs))}
+                    </Text>
                     <TextInput
                       ref={amountInput}
-                      value={groupThousands(typing ?? String(shownBs))}
-                      placeholder={groupThousands(String(shownBs))}
-                      placeholderTextColor={palette.lineaCampo}
+                      value={typing ?? ''}
                       onChangeText={onTypeAmount}
-                      // Al tocar, el campo se vacía para escribir el monto de cero
+                      // Al tocar, se empieza de cero: el monto anterior queda atenuado hasta escribir
                       onFocus={() => setTyping('')}
                       onBlur={endTyping}
                       onSubmitEditing={endTyping}
                       keyboardType="number-pad"
                       returnKeyType="done"
-                      maxLength={11}
+                      maxLength={9}
+                      caretHidden
+                      contextMenuHidden
                       accessibilityLabel="Monto en bolívares"
-                      style={[styles.amount, styles.amountInRow, styles.amountInput]}
+                      accessibilityHint="Toca para escribir el monto"
+                      style={styles.amountInput}
                     />
                   </View>
                   <Pressable
@@ -563,8 +571,10 @@ const styles = StyleSheet.create({
   amountRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   // Un poco más chico que el monto suelto: en teléfonos angostos caben «Bs. 13.398» y los dos botones
   amountInRow: { fontSize: 32, lineHeight: 40, letterSpacing: -1.2 },
-  amountField: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amountInput: { minWidth: 60, padding: 0, textAlign: 'left' },
+  amountField: { borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  // Mientras se escribe, una línea azul bajo el monto marca dónde está el foco
+  amountFieldOn: { borderBottomColor: palette.azul },
+  amountInput: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0, padding: 0 },
   stepBtn: {
     width: 38,
     height: 38,

@@ -1,11 +1,21 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthProvider';
+import { toBs } from '../../components/rial/linea/model';
 import { Banner, Button, Card, Field, OrangeHeader, Row, Screen, T, webNoOutline } from '../../components/ui';
-import { formatAmount, formatAmountTyping, formatUsd, isValidAmount, toBig, typedAmountToMoney } from '../../lib/money';
+import {
+  formatAmount,
+  formatAmountTyping,
+  formatBs,
+  formatUsd,
+  isValidAmount,
+  toBig,
+  typedAmountToMoney,
+  type Money,
+} from '../../lib/money';
 import { confirmSensitiveAction } from '../../security/device';
 import { colors, fonts, space } from '../../theme';
 
@@ -23,12 +33,34 @@ type SendError =
 export default function NewExtraCredit() {
   const { amount: initial } = useLocalSearchParams<{ amount?: string }>();
   const { profile } = useAuth();
-  const [raw, setRaw] = useState(() => (initial && isValidAmount(initial) ? formatAmount(initial) : ''));
+  // El monto se escribe en bolívares, como en el resto de la app; al servidor va en dólares a la
+  // tasa de hoy. Sin tasa (no respondió), se escribe en dólares.
+  const [rate, setRate] = useState<Money | null | undefined>(undefined);
+  const [raw, setRaw] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    appApi
+      .installments()
+      .then((cal) => cal.usd_to_bs_rate ?? null)
+      .catch(() => null)
+      .then((r) => {
+        if (cancelled) return;
+        setRate(r);
+        // Monto que viene de «Usar mi línea» (en dólares): se muestra en la moneda del campo
+        if (initial && isValidAmount(initial)) setRaw(formatAmount(r ? toBs(initial, r) : initial));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initial]);
+  const inBs = !!rate;
+  const show = (usd: Money | null | undefined) => (rate ? formatBs(toBs(usd, rate)) : formatUsd(usd));
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<SendError | null>(null);
 
-  const amount = typedAmountToMoney(raw);
+  const typed = typedAmountToMoney(raw);
+  const amount = rate && isValidAmount(typed) ? toBig(typed).div(toBig(rate)).round(2, 1).toFixed(2) : typed;
   const valid = isValidAmount(amount);
   const available = profile?.credit_available_usd;
   const excess = valid && available ? toBig(amount).minus(toBig(available)) : null;
@@ -36,7 +68,9 @@ export default function NewExtraCredit() {
   const submit = async () => {
     if (!valid) return setError({ kind: 'other', msg: 'Escribe un monto válido.', retryable: false });
     setError(null);
-    const check = await confirmSensitiveAction(`Confirma la solicitud de ${formatUsd(amount)}`);
+    const check = await confirmSensitiveAction(
+      `Confirma la solicitud de ${inBs ? formatBs(typed) : formatUsd(amount)}`,
+    );
     if (!check.ok) return setError({ kind: 'other', msg: check.message, retryable: false });
     setSending(true);
     try {
@@ -57,7 +91,7 @@ export default function NewExtraCredit() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <OrangeHeader title="Pedir extra-crédito" subtitle={`Tu cupo disponible: ${formatUsd(available)}`} />
+      <OrangeHeader title="Pedir extra-crédito" subtitle={`Tu cupo disponible: ${show(available)}`} />
       <Screen edges={['bottom']}>
         <Banner
           tone="info"
@@ -67,10 +101,10 @@ export default function NewExtraCredit() {
 
         <Card style={{ marginTop: space.md }}>
           <T variant="label" color={colors.textMuted}>
-            ¿Cuánto necesitas? (USD)
+            ¿Cuánto necesitas?
           </T>
           <View style={styles.amountRow}>
-            <T style={styles.currency}>$</T>
+            <T style={styles.currency}>{inBs ? 'Bs.' : '$'}</T>
             <TextInput
               value={raw}
               onChangeText={(v) => setRaw(formatAmountTyping(v))}
@@ -78,14 +112,33 @@ export default function NewExtraCredit() {
               placeholder="0,00"
               placeholderTextColor={colors.border}
               style={styles.amountInput}
-              accessibilityLabel="Monto del extra-crédito"
+              editable={rate !== undefined}
+              accessibilityLabel={inBs ? 'Monto del extra-crédito en bolívares' : 'Monto del extra-crédito en dólares'}
             />
           </View>
+          {inBs && valid ? (
+            <T variant="caption" color={colors.textMuted}>
+              ≈ {formatUsd(amount)} · tasa BCV de hoy
+            </T>
+          ) : null}
           {excess && excess.gt(0) ? (
             <>
               <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.sm }} />
-              <Row label="Tu cupo disponible" value={formatUsd(available)} />
-              <Row label="Por encima del cupo" value={formatUsd(excess.toFixed(2))} strong />
+              <Row label="Tu cupo disponible" value={show(available)} />
+              <Row
+                label="Por encima del cupo"
+                value={
+                  // En bolívares se resta lo escrito menos el cupo, sin pasar por dólares (céntimos)
+                  rate
+                    ? formatBs(
+                        toBig(typed)
+                          .minus(toBig(toBs(available, rate)))
+                          .toFixed(2),
+                      )
+                    : show(excess.toFixed(2))
+                }
+                strong
+              />
             </>
           ) : null}
         </Card>
@@ -160,7 +213,7 @@ export default function NewExtraCredit() {
 
 const styles = StyleSheet.create({
   amountRow: { flexDirection: 'row', alignItems: 'center', marginVertical: space.sm },
-  currency: { fontFamily: fonts.bold, fontSize: 36, color: colors.primary, marginRight: 4 },
+  currency: { fontFamily: fonts.bold, fontSize: 36, color: colors.primary, marginRight: 8 },
   amountInput: {
     flex: 1,
     minWidth: 0,
