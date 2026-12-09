@@ -12,15 +12,18 @@ import { confirmHaptic } from './motion';
  */
 export function CopyFields({
   rows,
+  copyAll,
   onCopied,
   style,
 }: {
   rows: { label: string; value: string; copyValue?: string }[];
+  /** Texto con todos los datos juntos: agrega «Copiar todo» al pie del bloque. */
+  copyAll?: string;
   /** Para mostrar el aviso «Copiado» de la pantalla, si se quiere. */
   onCopied?: (label: string) => void;
   style?: StyleProp<ViewStyle>;
 }) {
-  const [copied, setCopied] = useState<number | null>(null);
+  const [copied, setCopied] = useState<number | 'all' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -39,12 +42,22 @@ export function CopyFields({
     timer.current = setTimeout(() => setCopied(null), 2400);
   };
 
+  const copyEverything = async () => {
+    if (!copyAll) return;
+    await Clipboard.setStringAsync(copyAll);
+    confirmHaptic();
+    setCopied('all');
+    onCopied?.('Todo');
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(null), 2400);
+  };
+
   return (
     <View style={[styles.block, style]}>
       {rows.map((r, i) => {
         const done = copied === i;
         return (
-          <View key={r.label} style={[styles.row, i < rows.length - 1 && styles.divider]}>
+          <View key={r.label} style={[styles.row, (i < rows.length - 1 || !!copyAll) && styles.divider]}>
             <View style={styles.texts}>
               <Text style={styles.label}>{r.label}</Text>
               <Text style={styles.value} selectable>
@@ -65,6 +78,18 @@ export function CopyFields({
           </View>
         );
       })}
+      {copyAll ? (
+        <Pressable
+          onPress={() => void copyEverything()}
+          accessibilityRole="button"
+          accessibilityLabel={copied === 'all' ? 'Todos los datos copiados' : 'Copiar todos los datos'}
+          style={({ pressed }) => [styles.all, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={[styles.allText, copied === 'all' && { color: palette.verdeOscuro }]}>
+            {copied === 'all' ? 'Datos copiados' : 'Copiar todo'}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -78,4 +103,6 @@ const styles = StyleSheet.create({
   value: { fontFamily: fonts.bold, fontSize: 14, color: palette.tinta, fontVariant: ['tabular-nums'] },
   button: { height: 30, paddingHorizontal: 12, borderRadius: 999, justifyContent: 'center' },
   buttonText: { fontFamily: fonts.bold, fontSize: 13 },
+  all: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  allText: { fontFamily: fonts.bold, fontSize: 14, color: palette.azul },
 });

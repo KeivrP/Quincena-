@@ -155,17 +155,24 @@ export function BigInput({
   error,
   hint,
   spaced,
+  centered,
   ...rest
-}: TextInputProps & { label: string; error?: string | null; hint?: string; spaced?: boolean }) {
+}: TextInputProps & { label: string; error?: string | null; hint?: string; spaced?: boolean; centered?: boolean }) {
   return (
     <View style={{ gap: 4 }}>
       <View style={[styles.bigBox, !!error && { borderColor: palette.rojo, borderWidth: 1.5 }]}>
-        <Text style={styles.bigLabel}>{label}</Text>
+        <Text style={[styles.bigLabel, centered && { textAlign: 'center' }]}>{label}</Text>
         <TextInput
           placeholderTextColor="#B7C3DC"
           {...rest}
           accessibilityLabel={rest.accessibilityLabel ?? label}
-          style={[styles.bigInput, spaced && { letterSpacing: 0.2 * 24 }, rest.style]}
+          style={[
+            styles.bigInput,
+            spaced && { letterSpacing: 0.2 * 24 },
+            // Centrado: el espaciado deja un hueco tras el último dígito; se compensa por la izquierda
+            centered && { textAlign: 'center', paddingLeft: spaced ? 0.2 * 24 : 0 },
+            rest.style,
+          ]}
         />
       </View>
       {error ? (

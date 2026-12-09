@@ -76,6 +76,11 @@ export function TransferForm({
       : []),
   ];
 
+  // «Copiar todo»: los mismos datos limpios, uno por línea, con el monto
+  const copyAll = [...rows.map((r) => `${r.label}: ${r.copyValue ?? r.value}`), `Monto: ${formatBs(amountBs)}`].join(
+    String.fromCharCode(10),
+  );
+
   const payerComplete = !!payer.bank && payer.digits.length === 7;
   const showPayerFields = editPayer || !payerComplete || errorField === 'bank' || errorField === 'phone';
 
@@ -103,7 +108,7 @@ export function TransferForm({
         <Text style={styles.amountLabel}>≈ {formatUsd(amountUsd)} · tasa BCV de hoy</Text>
       </View>
 
-      <CopyFields rows={rows} onCopied={onCopied} />
+      <CopyFields rows={rows} copyAll={copyAll} onCopied={onCopied} />
 
       {showPayerFields ? (
         <View style={styles.payerBox}>
@@ -153,6 +158,7 @@ export function TransferForm({
         maxLength={6}
         placeholder="000000"
         spaced
+        centered
         error={local.reference ?? (errorField === 'reference' ? error : null)}
       />
 

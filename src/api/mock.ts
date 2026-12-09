@@ -132,14 +132,36 @@ const BIG_ROUND_UP = 3;
 /** USD → Bs a la tasa de hoy, redondeado HACIA ARRIBA al céntimo (guía Rial, convenciones). */
 const bsOf = (usd: Big | string) => new Big(usd).times(RATE).round(2, BIG_ROUND_UP).toFixed(2);
 
-const BANK_NAMES: Record<string, string> = {
-  '0102': 'Banco de Venezuela',
-  '0105': 'Banco Mercantil',
-  '0108': 'BBVA Provincial',
-  '0134': 'Banesco',
-  '0171': 'Banco Activo',
-  '0191': 'BNC',
-};
+/** Bancos con pago móvil (códigos de SUDEBAN), como los devuelve `GET /app/banks`. */
+const BANKS: { code: string; name: string }[] = [
+  { code: '0102', name: 'Banco de Venezuela' },
+  { code: '0104', name: 'Venezolano de Crédito' },
+  { code: '0105', name: 'Banco Mercantil' },
+  { code: '0108', name: 'BBVA Provincial' },
+  { code: '0114', name: 'Bancaribe' },
+  { code: '0115', name: 'Banco Exterior' },
+  { code: '0128', name: 'Banco Caroní' },
+  { code: '0134', name: 'Banesco' },
+  { code: '0137', name: 'Sofitasa' },
+  { code: '0138', name: 'Banco Plaza' },
+  { code: '0146', name: 'Bangente' },
+  { code: '0151', name: 'BFC Banco Fondo Común' },
+  { code: '0156', name: '100% Banco' },
+  { code: '0157', name: 'DelSur' },
+  { code: '0163', name: 'Banco del Tesoro' },
+  { code: '0166', name: 'Banco Agrícola de Venezuela' },
+  { code: '0168', name: 'Bancrecer' },
+  { code: '0169', name: 'R4 Banco Microfinanciero' },
+  { code: '0171', name: 'Banco Activo' },
+  { code: '0172', name: 'Bancamiga' },
+  { code: '0173', name: 'Banco Internacional de Desarrollo' },
+  { code: '0174', name: 'Banplus' },
+  { code: '0175', name: 'Banco Digital de los Trabajadores' },
+  { code: '0177', name: 'Banfanb' },
+  { code: '0178', name: 'N58 Banco Digital' },
+  { code: '0191', name: 'BNC' },
+];
+const BANK_NAMES: Record<string, string> = Object.fromEntries(BANKS.map((b) => [b.code, b.name]));
 
 const primaryAccount = () => state.payoutAccounts.find((a) => a.is_primary) ?? null;
 const publicAccount = ({ national_id: _n, ...a }: PayoutAccountItem & { national_id: string }): PayoutAccountItem => a;
@@ -898,14 +920,7 @@ export async function mockRequest(
         accepted_at: new Date().toISOString(),
       });
     case route === 'GET /app/banks':
-      return json(200, [
-        { code: '0102', name: 'Banco de Venezuela' },
-        { code: '0105', name: 'Banco Mercantil' },
-        { code: '0108', name: 'BBVA Provincial' },
-        { code: '0134', name: 'Banesco' },
-        { code: '0171', name: 'Banco Activo' },
-        { code: '0191', name: 'BNC' },
-      ]);
+      return json(200, BANKS);
     case route === 'GET /app/payout-account': {
       const p = primaryAccount();
       return json(200, {
