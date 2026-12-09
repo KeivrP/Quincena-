@@ -16,6 +16,7 @@ import {
   shortDate,
   toBs,
   type CreditView,
+  availableUsd,
 } from '../../components/rial/linea/model';
 import { PillButton, SectionHead } from '../../components/rial/linea/parts';
 import { Banner } from '../../components/ui';
@@ -116,7 +117,8 @@ export default function Home() {
   const rate = cal?.usd_to_bs_rate ?? null;
   const firstName = profile?.full_name?.split(' ')[0] ?? '';
   const company = profile?.company_short_name ?? profile?.branding?.display_name ?? profile?.company_legal_name ?? '';
-  const availBs = toBs(profile?.credit_available_usd, rate);
+  const avail = availableUsd(profile);
+  const availBs = toBs(avail, rate);
   const usedBs = toBs(profile?.credit_used_usd, rate);
   const limitBs = toBs(profile?.credit_limit_usd, rate);
   const next = nextPayment(cal);
@@ -131,11 +133,9 @@ export default function Home() {
     <View style={{ flex: 1, gap: 6 }}>
       <Text style={styles.onCardCaption}>{blocked ? 'Tu disponible' : 'Disponible para pedir'}</Text>
       <Text style={styles.onCardAmount} numberOfLines={1} adjustsFontSizeToFit>
-        {bs(profile?.credit_available_usd, availBs)}
+        {bs(avail, availBs)}
       </Text>
-      {availBs ? (
-        <Text style={styles.onCardCaption}>≈ {formatUsd(profile?.credit_available_usd)} · tasa BCV de hoy</Text>
-      ) : null}
+      {availBs ? <Text style={styles.onCardCaption}>≈ {formatUsd(avail)} · tasa BCV de hoy</Text> : null}
       <ProgressBar onCard percent={ratio(profile?.credit_used_usd, profile?.credit_limit_usd)} />
       <View style={styles.onCardSplit}>
         <Text style={styles.onCardCaption}>Usado {bs(profile?.credit_used_usd, usedBs)}</Text>
@@ -190,7 +190,9 @@ export default function Home() {
           back={back}
         />
         <Text style={styles.eyeHint}>
-          {revealed ? 'Toca el ojo para ocultar tu saldo' : hasLock
+          {revealed
+            ? 'Toca el ojo para ocultar tu saldo'
+            : hasLock
               ? 'Toca el ojo y confirma con tu huella para ver tu saldo'
               : 'Toca el ojo para ver tu saldo'}
         </Text>
@@ -235,9 +237,7 @@ export default function Home() {
           <View style={styles.empty}>
             <Text style={styles.emptyText}>
               Todavía no tienes créditos.{' '}
-              {access.canRequest
-                ? `Puedes pedir hasta ${bs(profile?.credit_available_usd, availBs)} cuando lo necesites.`
-                : ''}
+              {access.canRequest ? `Puedes pedir hasta ${bs(avail, availBs)} cuando lo necesites.` : ''}
             </Text>
           </View>
         )}

@@ -7,6 +7,7 @@ import { appApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthProvider';
 import { MiniBrandCard } from '../../components/rial/entrada/MiniBrandCard';
 import { PillButton, usdToBs } from '../../components/rial/entrada';
+import { availableUsd } from '../../components/rial/linea/model';
 import { formatAmount } from '../../lib/money';
 import { fonts, palette } from '../../theme';
 
@@ -35,7 +36,7 @@ export default function Ready() {
 
   const company =
     brand?.branding.display_name ?? profile?.company_short_name ?? profile?.company_legal_name ?? 'tu empresa';
-  const available = profile?.credit_available_usd ?? null;
+  const available = profile ? availableUsd(profile) : null;
   const bs = usdToBs(available, rate);
   const amount = bs ? `Bs. ${formatAmount(bs)}` : available ? `$${formatAmount(available)}` : null;
 

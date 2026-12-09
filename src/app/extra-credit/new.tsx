@@ -4,7 +4,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { ApiError, messageFor } from '../../api/errors';
 import { appApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthProvider';
-import { toBs } from '../../components/rial/linea/model';
+import { availableUsd, toBs } from '../../components/rial/linea/model';
 import { Banner, Button, Card, Field, OrangeHeader, Row, Screen, T, webNoOutline } from '../../components/ui';
 import {
   formatAmount,
@@ -62,7 +62,7 @@ export default function NewExtraCredit() {
   const typed = typedAmountToMoney(raw);
   const amount = rate && isValidAmount(typed) ? toBig(typed).div(toBig(rate)).round(2, 1).toFixed(2) : typed;
   const valid = isValidAmount(amount);
-  const available = profile?.credit_available_usd;
+  const available = profile ? availableUsd(profile) : undefined;
   const excess = valid && available ? toBig(amount).minus(toBig(available)) : null;
 
   const submit = async () => {

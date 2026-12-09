@@ -152,6 +152,15 @@ export interface CreditView {
   active: boolean;
 }
 
+/**
+ * Cupo disponible para mostrar: nunca negativo. Con un extra-crédito aprobado la deuda supera el
+ * límite y el servidor manda el disponible en negativo; para el trabajador eso es «no tienes cupo».
+ */
+export function availableUsd(profile: Pick<Profile, 'credit_available_usd'> | null | undefined): Money {
+  const v = toBig(profile?.credit_available_usd);
+  return (v.gt(0) ? v : toBig('0')).toFixed(2);
+}
+
 /** Fecha civil (Caracas) de un instante, sin depender de la zona del teléfono. */
 export function civil(instant: string | null | undefined): string | null {
   if (!instant) return null;

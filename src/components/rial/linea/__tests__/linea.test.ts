@@ -277,3 +277,13 @@ describe('monto en bolívares enteros', () => {
     expect(Number(bsToUsd(r.max, '38.4567'))).toBeLessThanOrEqual(100.37);
   });
 });
+
+describe('availableUsd: el disponible nunca se muestra negativo', () => {
+  const { availableUsd } = jest.requireActual('../model') as typeof import('../model');
+
+  it('deja pasar un cupo positivo y lleva a cero el negativo o el que falta', () => {
+    expect(availableUsd({ credit_available_usd: '348.00' })).toBe('348.00');
+    expect(availableUsd({ credit_available_usd: '-213.04' })).toBe('0.00');
+    expect(availableUsd(null)).toBe('0.00');
+  });
+});
