@@ -7,10 +7,12 @@ import { appApi } from '../../api/endpoints';
 import type { ExtraCreditRequest } from '../../api/types';
 import { ExtraCreditCard } from '../../components/ExtraCreditCard';
 import { Banner, Button, Card, EmptyState, OrangeHeader } from '../../components/ui';
+import { useBsRate } from '../../lib/useBsRate';
 import { colors, space } from '../../theme';
 
 export default function ExtraCreditList() {
   const [items, setItems] = useState<ExtraCreditRequest[] | null>(null);
+  const { show } = useBsRate();
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -61,7 +63,7 @@ export default function ExtraCreditList() {
             </Card>
           ) : null}
           {items?.map((r) => (
-            <ExtraCreditCard key={r.id} request={r} />
+            <ExtraCreditCard key={r.id} request={r} show={show} />
           ))}
           {items && !hasPending ? (
             <Button

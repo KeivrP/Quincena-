@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fonts, palette } from '../../../theme';
 import { BottomSheet } from '../BottomSheet';
@@ -81,6 +81,14 @@ export function PasswordSheet({
 }) {
   const [password, setPassword] = useState('');
   const [local, setLocal] = useState<string | null>(null);
+  // La hoja también se cierra sola cuando la operación sale bien: ahí la contraseña no pasaba por
+  // `close` y quedaba escrita para la próxima vez (lo que se tecleaba se le sumaba).
+  useEffect(() => {
+    if (!visible) {
+      setPassword('');
+      setLocal(null);
+    }
+  }, [visible]);
   const run = (fn: (p: string) => void) => {
     if (!password) return setLocal('Escribe tu contraseña.');
     setLocal(null);
