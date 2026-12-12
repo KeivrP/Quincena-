@@ -1,14 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appApi } from '../../../api/endpoints';
 import { messageFor } from '../../../api/errors';
 import type { Movement, Movements as MovementsPage } from '../../../api/types';
 import { formatBs, formatUsd } from '../../../lib/money';
 import { fonts, palette } from '../../../theme';
 import { Chips } from '../Chips';
-import { longDate, monthTitle, MOVEMENT_STATUS, movementText } from './model';
+import { longDate, monthName, monthTitle, MOVEMENT_STATUS, movementMonths, movementText } from './model';
 import { PillButton, StatusChip, TONES } from './parts';
 
 type Filter = 'all' | 'received' | 'paid';
@@ -17,7 +17,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'received', label: 'Recibido' },
   { key: 'paid', label: 'Pagado' },
 ];
-const PAGE = 20;
+const PAGE = 10;
 
 const ICON: Record<Movement['kind'], { name: keyof typeof Ionicons.glyphMap; tone: keyof typeof TONES }> = {
   disbursement: { name: 'arrow-down', tone: 'success' },
@@ -43,7 +43,9 @@ function MovementRow({ m }: { m: Movement }) {
         <StatusChip label={status.label} tone={status.tone} style={{ marginTop: 3 }} />
       </View>
       <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        <Text style={[styles.amount, { color: m.direction === 'in' ? palette.verdeOscuro : palette.tinta }]}>{amount}</Text>
+        <Text style={[styles.amount, { color: m.direction === 'in' ? palette.verdeOscuro : palette.tinta }]}>
+          {amount}
+        </Text>
         {m.amount_bs ? <Text style={styles.usd}>{formatUsd(m.amount_usd)}</Text> : null}
       </View>
     </View>
@@ -52,9 +54,12 @@ function MovementRow({ m }: { m: Movement }) {
 
 /**
  * Movimientos de «Mi línea» (`GET /app/movements`): resumen del mes (recibiste y pagaste), filtros en
- * chips, signo y color por tipo, y el estado de cuenta descargable.
+ * chips, signo y color por tipo, y el estado de cuenta descargable. Se ven el mes actual y el
+ * anterior, de a 10 movimientos; lo más viejo está en el estado de cuenta.
  */
 export function Movements() {
+  const [months] = useState(() => movementMonths());
+  const [month, setMonth] = useState(months[0]);
   const [filter, setFilter] = useState<Filter>('all');
   const [page, setPage] = useState<MovementsPage | null>(null);
   const [items, setItems] = useState<Movement[]>([]);
@@ -66,7 +71,7 @@ export function Movements() {
   useEffect(() => {
     let cancelled = false;
     appApi
-      .movements({ type: filter === 'all' ? undefined : filter, limit: PAGE, offset: 0 })
+      .movements({ type: filter === 'all' ? undefined : filter, month, limit: PAGE, offset: 0 })
       .then((r) => {
         if (cancelled) return;
         setPage(r);
@@ -78,13 +83,20 @@ export function Movements() {
     return () => {
       cancelled = true;
     };
-  }, [filter]);
+  }, [filter, month]);
 
   const pickFilter = (f: Filter) => {
     if (f === filter) return;
     setLoading(true);
     setError(null);
     setFilter(f);
+  };
+  const otherMonth = month === months[0] ? months[1] : months[0];
+  const switchMonth = () => {
+    setLoading(true);
+    setError(null);
+    setItems([]);
+    setMonth(otherMonth);
   };
 
   const loadMore = async () => {
@@ -93,6 +105,7 @@ export function Movements() {
     try {
       const r = await appApi.movements({
         type: filter === 'all' ? undefined : filter,
+        month,
         limit: PAGE,
         offset: items.length,
       });
@@ -110,7 +123,18 @@ export function Movements() {
     <View style={{ gap: 12 }}>
       {s && page ? (
         <View style={styles.summary}>
-          <Text style={styles.month}>{monthTitle(page.month)}</Text>
+          <View style={styles.monthRow}>
+            <Text style={styles.month}>{monthTitle(page.month)}</Text>
+            <Pressable
+              onPress={switchMonth}
+              disabled={loading}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={`Ver los movimientos de ${monthName(otherMonth)}`}
+            >
+              <Text style={styles.monthLink}>Ver {monthName(otherMonth)}</Text>
+            </Pressable>
+          </View>
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>Recibiste</Text>
             <View style={{ alignItems: 'flex-end' }}>
@@ -136,10 +160,10 @@ export function Movements() {
       ) : items.length === 0 && !error ? (
         <Text style={styles.empty}>
           {filter === 'paid'
-            ? 'Todavía no tienes pagos. Cuando pagues una cuota, la verás aquí.'
+            ? `No pagaste nada en ${monthName(month)}.`
             : filter === 'received'
-              ? 'Todavía no has recibido créditos. Usa tu línea cuando lo necesites.'
-              : 'Todavía no tienes movimientos.'}
+              ? `No recibiste créditos en ${monthName(month)}.`
+              : `No tienes movimientos en ${monthName(month)}.`}
         </Text>
       ) : (
         items.map((m, i) => (
@@ -152,8 +176,21 @@ export function Movements() {
         ))
       )}
 
-      {page && items.length < page.total ? (
-        <PillButton title={more ? 'Cargando…' : 'Ver más'} variant="outline" height={44} disabled={more} onPress={() => void loadMore()} />
+      {page && !loading && items.length > 0 ? (
+        <Text style={styles.count}>
+          {items.length < page.total
+            ? `Mostrando ${items.length} de ${page.total} movimientos de ${monthName(month)}`
+            : `${page.total} movimiento${page.total === 1 ? '' : 's'} en ${monthName(month)}`}
+        </Text>
+      ) : null}
+      {page && !loading && items.length < page.total ? (
+        <PillButton
+          title={more ? 'Cargando…' : `Ver ${Math.min(PAGE, page.total - items.length)} más`}
+          variant="outline"
+          height={44}
+          disabled={more}
+          onPress={() => void loadMore()}
+        />
       ) : null}
 
       <PillButton
@@ -168,7 +205,10 @@ export function Movements() {
 
 const styles = StyleSheet.create({
   summary: { paddingVertical: 6, paddingHorizontal: 16, borderRadius: 20, backgroundColor: palette.blanco },
+  monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   month: { paddingTop: 8, paddingBottom: 4, fontFamily: fonts.bold, fontSize: 13, color: palette.texto },
+  monthLink: { paddingTop: 8, paddingBottom: 4, fontFamily: fonts.bold, fontSize: 13, color: palette.azul },
+  count: { textAlign: 'center', fontFamily: fonts.regular, fontSize: 12.5, color: palette.apagado },
   summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -195,5 +235,12 @@ const styles = StyleSheet.create({
   amount: { fontFamily: fonts.extrabold, fontSize: 15, fontVariant: ['tabular-nums'] },
   usd: { fontFamily: fonts.regular, fontSize: 12, color: palette.texto, fontVariant: ['tabular-nums'] },
   error: { fontFamily: fonts.semibold, fontSize: 14, color: palette.rojoTexto },
-  empty: { padding: 16, borderRadius: 18, backgroundColor: palette.blanco, fontFamily: fonts.regular, fontSize: 14, color: palette.texto },
+  empty: {
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: palette.blanco,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    color: palette.texto,
+  },
 });

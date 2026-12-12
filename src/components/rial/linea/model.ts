@@ -179,6 +179,16 @@ export function availableUsd(profile: Pick<Profile, 'credit_available_usd'> | nu
   return (v.gt(0) ? v : toBig('0')).toFixed(2);
 }
 
+/**
+ * Los meses que se pueden consultar en Movimientos: el actual y el anterior (`AAAA-MM`, día de
+ * Caracas). Lo más viejo se consulta en el estado de cuenta.
+ */
+export function movementMonths(now: number = Date.now()): [string, string] {
+  const d = new Date(now - 4 * 60 * 60 * 1000);
+  const month = (y: number, m: number) => new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+  return [month(d.getUTCFullYear(), d.getUTCMonth()), month(d.getUTCFullYear(), d.getUTCMonth() - 1)];
+}
+
 /** Fecha civil (Caracas) de un instante, sin depender de la zona del teléfono. */
 export function civil(instant: string | null | undefined): string | null {
   if (!instant) return null;

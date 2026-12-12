@@ -308,3 +308,16 @@ describe('serverBsRange: el rango con los límites que manda el servidor', () =>
     expect(serverBsRange(null)).toBeNull();
   });
 });
+
+describe('movementMonths: solo el mes actual y el anterior', () => {
+  const { movementMonths } = jest.requireActual('../model') as typeof import('../model');
+
+  it('devuelve el mes de Caracas y el anterior, también al cruzar de año', () => {
+    expect(movementMonths(Date.parse('2026-12-11T15:00:00Z'))).toEqual(['2026-12', '2026-11']);
+    expect(movementMonths(Date.parse('2027-01-20T15:00:00Z'))).toEqual(['2027-01', '2026-12']);
+  });
+
+  it('usa el día de Caracas: a las 02:00 UTC del día 1 todavía es el mes anterior', () => {
+    expect(movementMonths(Date.parse('2026-12-01T02:00:00Z'))).toEqual(['2026-11', '2026-10']);
+  });
+});
