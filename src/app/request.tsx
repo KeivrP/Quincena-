@@ -44,9 +44,12 @@ const ONBOARDING_REASONS: Record<string, string> = {
 };
 
 const STEP = AMOUNT_STEP;
-const SHORTCUTS = [25, 50, 100];
-/** Atajos en bolívares redondos, que es como se piensa el monto. */
-const SHORTCUTS_BS = [1000, 2000, 5000];
+/**
+ * Atajos en dólares. Con la tasa real un atajo en bolívares redondos no dice nada (Bs. 1.000 es
+ * poco más de un dólar), y el trabajador sí piensa «necesito 20 dólares»; el monto de arriba
+ * muestra enseguida cuántos bolívares son.
+ */
+const SHORTCUTS = [5, 10, 20, 50, 100];
 
 /** 13398 → «13.398» */
 const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -101,10 +104,7 @@ export default function RequestCredit() {
   const [sliding, setSliding] = useState(false);
   // El trabajador elige en BOLÍVARES ENTEROS (de 1 en 1); `amount` es su equivalente en dólares,
   // que es lo que recibe el servidor. null = el monto vino de un atajo o todavía no hay tasa.
-  const [bsChoice, setBsChoice] = useState<number | null>(() =>
-    // Se arranca en Bs. 2.000 (o el límite más cercano) cuando ya se conoce el rango
-    serverRange ? Math.min(serverRange.max, Math.max(serverRange.min, 2000)) : null,
-  );
+  const [bsChoice, setBsChoice] = useState<number | null>(null);
   // Sin huella ni PIN en el teléfono, el servidor pide la contraseña para dar el crédito
   const [askPassword, setAskPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -201,9 +201,8 @@ export default function RequestCredit() {
   };
   /** Los atajos fijan el monto en dólares: se muestra el bolívar que resulte. */
   const pickShortcut = (key: string) => {
-    if (key.startsWith('bs:')) return chooseBs(Number(key.slice(3)));
-    // «Máx»: en bolívares es el tope del rango
-    if (exactBs && range && key === maxAmount) return chooseBs(range.max);
+    // «Máx»: pidiendo en bolívares es el tope del rango; en dólares, el cupo exacto
+    if (key === 'max') return exactBs && range ? chooseBs(range.max) : setAmount(toBig(maxAmount).toFixed(2));
     setAmount(key);
   };
   const onTypeAmount = (text: string) => {
@@ -348,21 +347,22 @@ export default function RequestCredit() {
   };
 
   const chipOptions = [
-    ...(range
-      ? SHORTCUTS_BS.filter((v) => v >= range.min && v < range.max).map((v) => ({
-          key: `bs:${v}`,
-          label: `${v / 1000} mil`,
-          accessibilityLabel: formatBs(String(v)),
-        }))
-      : SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
-          key: v.toFixed(2),
-          label: `$${v}`,
-          accessibilityLabel: formatUsd(v.toFixed(2)),
-        }))),
-    ...(maxNumber >= minAmount
-      ? [{ key: maxAmount, label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }]
-      : []),
+    ...SHORTCUTS.filter((v) => v >= minAmount && v <= maxNumber).map((v) => ({
+      key: v.toFixed(2),
+      label: `$${v}`,
+      accessibilityLabel: `${v} dólares`,
+    })),
+    ...(maxNumber >= minAmount ? [{ key: 'max', label: 'Máx', accessibilityLabel: 'El máximo que puedes pedir' }] : []),
   ];
+  // Atajo marcado: el de dólares que coincide con el monto, o «Máx» si se está en el tope
+  const chipValue =
+    bsChoice !== null
+      ? range && bsChoice >= range.max
+        ? 'max'
+        : null
+      : toBig(amount).eq(toBig(maxAmount))
+        ? 'max'
+        : amount;
 
   const receiveLabel = quote ? `Recibir ${receiveBs}` : 'Recibir';
 
@@ -477,12 +477,7 @@ export default function RequestCredit() {
                 formatValue={(v) => formatUsd(v.toFixed(2))}
               />
             )}
-            <Chips
-              variant="amount"
-              options={chipOptions}
-              value={bsChoice !== null ? `bs:${bsChoice}` : amount}
-              onChange={pickShortcut}
-            />
+            <Chips variant="amount" options={chipOptions} value={chipValue} onChange={pickShortcut} />
 
             <View style={styles.summary}>
               {quoting && !quote ? (
